@@ -1,16 +1,19 @@
-/* Clock Studio — 13. Real Time Glass (inspired by Maarten Baas's Schiphol Clock)
-   A realistic photographic woman behind a frosted-glass circular dial with a persistent,
-   rock-solid wooden studio stool. Between minutes she randomly sits and relaxes, strolls
-   casually across the studio, or picks up and relocates the stool to a new spot — driven by
-   vendored GSAP timelines and easing — before stepping into tiptoe, standing, or kneeling
-   posture to wipe away the previous minute hand with a rag and draw the new one with a marker. */
+/* Face 13: Real Time Glass — Photorealistic Frosted-Glass Marker Clock (v4)
+   Upgrades:
+   1. Photographic IK upper arms, forearms, rag-gripping left hand & marker-gripping right hand
+   2. Zero crossfade ghosting (single-body pose switching with GSAP vertical anticipation + head/gaze tracking)
+   3. Video-driven 18-frame WebP sprite sheets for sitting (0px locked stool), walking, and carrying the stool
+   4. Lively human habits (seeded 2-flick marker shake before drawing, stepping up onto Center stool near 12 o'clock)
+   5. Enclosed cylindrical studio room with flat perspective floor, grounded contact shadows,
+      Dawn/Day/Golden Hour/Night studio lighting + warm night lamp cone, and glass contact proximity shadows.
+*/
 (function () {
-  "use strict";
-
   const R_BEZEL = 482;
   const R_GLASS = 446;
-  const FLOOR_Y = 934;
-  const STOOL_FLOOR_Y = 898;
+  const FLOOR_HORIZON_Y = 816; // wall-to-floor seam inside 1000x1000 dial
+  const FLOOR_Y = 916;         // standing / walking feet grounded on flat floor plane
+  const STOOL_EMPTY_Y = 876;   // slightly recessed empty stool grounded on flat floor
+  const STOOL_ACTIVE_Y = 900;  // stool Y when seated or stepping onto it
   const STOOL_SLOTS = [360, 500, 640]; // Left, Center, Right inside circular glass
   const DEG = Math.PI / 180;
 
@@ -18,69 +21,93 @@
   const lerp = (a, b, t) => a + (b - a) * t;
   const lerpPt = (a, b, t) => ({ x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t) });
 
-  /* GSAP easing curves (vendored locally in js/vendor/gsap.min.js for 100% offline PWA). */
+  // Use locally bundled GSAP 3.12.7 easing curves for physically weighted human motion
   const hasGSAP = typeof window !== "undefined" && !!window.gsap;
   const fallbackEaseInOut = (t) => {
-    t = clamp(t, 0, 1);
-    return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+    const x = clamp(t, 0, 1);
+    return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
   };
   const easePower2 = hasGSAP ? window.gsap.parseEase("power2.inOut") : fallbackEaseInOut;
   const easePower3Out = hasGSAP ? window.gsap.parseEase("power3.out") : (t) => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
   const easePower2Out = hasGSAP ? window.gsap.parseEase("power2.out") : (t) => 1 - Math.pow(1 - clamp(t, 0, 1), 2);
-  const easeSine = hasGSAP ? window.gsap.parseEase("sine.inOut") : (t) => 0.5 - 0.5 * Math.cos(clamp(t, 0, 1) * Math.PI);
+  const easeBackOut = hasGSAP ? window.gsap.parseEase("back.out(1.7)") : easePower3Out;
 
   const smoothstep = (e0, e1, x) => {
     const t = clamp((x - e0) / (e1 - e0), 0, 1);
-    return easeSine(t);
+    return t * t * (3 - 2 * t);
   };
   const easeInOut = (t) => easePower2(clamp(t, 0, 1));
 
-  /* Photographic sprite metadata (normalized to identical physical scale).
-     Note: walk1, walk2, and carry naturally face/walk toward viewer's LEFT (dir = -1);
-     we mirror horizontally (scaleX = -1) whenever she walks RIGHT (dir = +1). */
+  /* ======================== PHOTOGRAPHIC SPRITE & SHEET MANIFEST ======================== */
   const SPRITES = {
     stand: {
       src: "./assets/frosted/stand.webp",
-      w: 204.6, h: 808.0,
+      w: 196.6, h: 776.0,
       shL: [0.1312, 0.2163], shR: [0.8546, 0.2163],
+      headCut: 0.175,
       img: null, ready: false,
     },
     tiptoe: {
       src: "./assets/frosted/tiptoe.webp",
-      w: 205.4, h: 846.0,
+      w: 197.4, h: 814.0,
       shL: [0.1303, 0.2084], shR: [0.8506, 0.2084],
+      headCut: 0.168,
       img: null, ready: false,
     },
     kneel: {
       src: "./assets/frosted/kneel.webp",
-      w: 201.3, h: 591.0,
+      w: 196.0, h: 575.0,
       shL: [0.1254, 0.2870], shR: [0.8601, 0.2870],
-      img: null, ready: false,
-    },
-    sit: {
-      src: "./assets/frosted/sit.webp",
-      w: 226.8, h: 756.0,
-      shL: [0.22, 0.22], shR: [0.78, 0.22],
+      headCut: 0.235,
       img: null, ready: false,
     },
     stool: {
       src: "./assets/frosted/stool.webp",
-      w: 203.1, h: 296.0,
+      w: 194.0, h: 282.0,
       img: null, ready: false,
     },
-    walk1: {
-      src: "./assets/frosted/walk-1.webp",
-      w: 274.8, h: 804.0,
+    // Video-driven 18-frame WebP sprite sheets
+    sheetSit: {
+      src: "./assets/frosted/sheet-sit.webp",
+      frames: 18, fw: 145, fh: 480,
+      w: 222.0, h: 735.0,
       img: null, ready: false,
     },
-    walk2: {
-      src: "./assets/frosted/walk-2.webp",
-      w: 373.1, h: 804.0,
+    sheetWalk: {
+      src: "./assets/frosted/sheet-walk.webp",
+      frames: 18, fw: 177, fh: 480,
+      w: 286.0, h: 776.0,
       img: null, ready: false,
     },
-    carry: {
-      src: "./assets/frosted/carry-stool.webp",
-      w: 347.3, h: 804.0,
+    sheetCarry: {
+      src: "./assets/frosted/sheet-carry.webp",
+      frames: 18, fw: 232, fh: 480,
+      w: 375.0, h: 776.0,
+      img: null, ready: false,
+    },
+    // Photographic IK arm & hand sprites
+    armUpper: {
+      src: "./assets/frosted/arm-upper.webp",
+      w: 260, h: 126,
+      img: null, ready: false,
+    },
+    armFore: {
+      src: "./assets/frosted/arm-forearm.webp",
+      w: 260, h: 97,
+      img: null, ready: false,
+    },
+    handRag: {
+      src: "./assets/frosted/hand-rag.webp",
+      w: 240, h: 439,
+      wristU: 0.604, wristV: 0.94,
+      ragU: 0.50, ragV: 0.44,
+      img: null, ready: false,
+    },
+    handMarker: {
+      src: "./assets/frosted/hand-marker.webp",
+      w: 260, h: 228,
+      nibU: 0.0077, nibV: 0.0482,
+      wristU: 0.587, wristV: 0.86,
       img: null, ready: false,
     },
   };
@@ -99,12 +126,6 @@
   preloadSprites();
 
   /* ======================== DETERMINISTIC PER-MINUTE BEHAVIOR SCHEDULE ======================== */
-  /* Precomputes all 1440 minutes of the day once at startup (<0.1ms) so:
-     - ~45% of minutes: "sit"  (walk to persistent stool, sit calmly with zero stool sway)
-     - ~35% of minutes: "walk" (casual studio stroll behind glass while empty stool stays planted)
-     - ~20% of minutes: "move" (walk to stool, pick up & carry stool to a new slot, set down & sit)
-     Persistent stool position carries seamlessly from minute to minute AND works instantaneously
-     when scrubbing to any HH:MM:SS in Test Time. */
   function hash32(n) {
     let x = (n + 0x9e3779b9) >>> 0;
     x = Math.imul(x ^ (x >>> 16), 0x85ebca6b) >>> 0;
@@ -121,16 +142,17 @@
       const startSlot = curSlot;
       let endSlot = curSlot;
       if (mode === "move") {
-        // Always relocate to a genuinely different slot
         const step = 1 + (hash32(k * 53 + 7) % 2);
         endSlot = (curSlot + step) % STOOL_SLOTS.length;
         curSlot = endSlot;
       }
-      // Deterministic studio stroll waypoints for "walk" minutes
       const dirSign = (hash32(k * 29 + 11) & 1) ? 1 : -1;
       const wp1 = 500 + dirSign * (135 + (hash32(k * 41 + 3) % 45));
       const wp2 = 500 - dirSign * (125 + (hash32(k * 67 + 5) % 50));
       const wp3 = 500 + dirSign * (35 + (hash32(k * 89 + 13) % 55));
+
+      // ~35% of minutes perform a quick 2-flick marker shake right before drawing
+      const shakeMarker = (hash32(k * 73 + 19) % 100) < 35;
 
       DAY_SCHEDULE[k] = {
         mode,
@@ -139,100 +161,97 @@
         stoolXStart: STOOL_SLOTS[startSlot],
         stoolXEnd: STOOL_SLOTS[endSlot],
         walkWaypoints: [wp1, wp2, wp3],
+        shakeMarker,
       };
     }
   })();
 
   function getMinutePlan(h, m) {
-    const idx = (((h % 24) + 24) % 24) * 60 + (((m % 60) + 60) % 60);
+    const idx = (((h % 24) * 60 + (m % 60)) % 1440 + 1440) % 1440;
     return DAY_SCHEDULE[idx];
   }
 
-  /* Deterministic GSAP-driven multi-leg stroll evaluator (reused per minute key for 60fps & scrub). */
+  /* ======================== GSAP-DRIVEN WALKING TIMELINE (SCRUBBABLE) ======================== */
   let cachedWalkKey = "";
   let cachedWalkTl = null;
   const walkProxy = { x: 500, dist: 0, dir: 1, moving: 0 };
 
   function evalWalkTimeline(minuteKey, startX, waypoints, sec) {
-    if (hasGSAP) {
-      if (cachedWalkKey !== minuteKey || !cachedWalkTl) {
-        cachedWalkKey = minuteKey;
-        if (cachedWalkTl) cachedWalkTl.kill();
-        const [w1, w2, w3] = waypoints;
-        const d1 = Math.abs(w1 - startX);
-        const d2 = Math.abs(w2 - w1);
-        const d3 = Math.abs(w3 - w2);
-        const dir1 = w1 >= startX ? 1 : -1;
-        const dir2 = w2 >= w1 ? 1 : -1;
-        const dir3 = w3 >= w2 ? 1 : -1;
-
-        const tl = window.gsap.timeline({ paused: true });
-        tl.set(walkProxy, { x: startX, dist: 0, dir: dir1, moving: 0 }, 0);
-
-        // Leg 1: stroll from startX -> w1 (2.2s .. 10.2s)
-        tl.to(walkProxy, { moving: 1, duration: 0.45, ease: "sine.out" }, 2.2);
-        tl.to(walkProxy, { x: w1, dist: d1, duration: 7.8, ease: "power2.inOut" }, 2.2);
-        tl.to(walkProxy, { moving: 0, duration: 0.55, ease: "sine.in" }, 9.45);
-
-        // Casual pause glancing at the clock face (10.2s .. 14.5s)
-        tl.set(walkProxy, { dir: dir2 }, 14.4);
-
-        // Leg 2: stroll across studio past the empty stool w1 -> w2 (14.5s .. 25.5s)
-        tl.to(walkProxy, { moving: 1, duration: 0.45, ease: "sine.out" }, 14.5);
-        tl.to(walkProxy, { x: w2, dist: d1 + d2, duration: 10.8, ease: "power2.inOut" }, 14.5);
-        tl.to(walkProxy, { moving: 0, duration: 0.55, ease: "sine.in" }, 24.75);
-
-        // Brief pause on opposite side (25.5s .. 30.2s)
-        tl.set(walkProxy, { dir: dir3 }, 30.1);
-
-        // Leg 3: stroll casually back toward center w2 -> w3 (30.2s .. 39.2s)
-        tl.to(walkProxy, { moving: 1, duration: 0.45, ease: "sine.out" }, 30.2);
-        tl.to(walkProxy, { x: w3, dist: d1 + d2 + d3, duration: 8.8, ease: "power2.inOut" }, 30.2);
-        tl.to(walkProxy, { moving: 0, duration: 0.55, ease: "sine.in" }, 38.45);
-
-        // Hold calmly until 42.5s approach
-        tl.to(walkProxy, { x: w3, duration: 3.5 }, 39.2);
-        cachedWalkTl = tl;
+    if (!hasGSAP) {
+      const segs = [
+        { t0: 2.2, t1: 14.0, a: startX, b: waypoints[0] },
+        { t0: 14.0, t1: 17.0, a: waypoints[0], b: waypoints[0] },
+        { t0: 17.0, t1: 30.0, a: waypoints[0], b: waypoints[1] },
+        { t0: 30.0, t1: 33.0, a: waypoints[1], b: waypoints[1] },
+        { t0: 33.0, t1: 43.0, a: waypoints[1], b: waypoints[2] },
+      ];
+      let cum = 0;
+      for (const s of segs) {
+        const d = Math.abs(s.b - s.a);
+        if (sec <= s.t1) {
+          const p = clamp((sec - s.t0) / Math.max(0.01, s.t1 - s.t0), 0, 1);
+          const ep = easeInOut(p);
+          const moving = d > 4 && p > 0.02 && p < 0.98 ? Math.sin(p * Math.PI) : 0;
+          return {
+            x: lerp(s.a, s.b, ep),
+            dist: cum + d * ep,
+            dir: s.b >= s.a ? 1 : -1,
+            moving,
+          };
+        }
+        cum += d;
       }
-      cachedWalkTl.seek(clamp(sec, 0, 42.6), false);
-      return {
-        x: walkProxy.x,
-        dist: walkProxy.dist,
-        dir: walkProxy.dir,
-        moving: walkProxy.moving,
-        endX: waypoints[2],
-      };
+      return { x: waypoints[2], dist: cum, dir: 1, moving: 0 };
     }
 
-    // Fallback without GSAP
-    const [w1, w2, w3] = waypoints;
-    if (sec < 10.0) {
-      const p = easePower2(clamp((sec - 2.2) / 7.8, 0, 1));
-      return { x: lerp(startX, w1, p), dist: Math.abs(w1 - startX) * p, dir: w1 >= startX ? 1 : -1, moving: Math.sin(p * Math.PI), endX: w3 };
+    if (cachedWalkKey !== minuteKey || !cachedWalkTl) {
+      cachedWalkKey = minuteKey;
+      const tl = window.gsap.timeline({ paused: true });
+      const pts = [startX, waypoints[0], waypoints[1], waypoints[2]];
+      const times = [
+        { start: 2.2, dur: 11.4, pause: 2.8 },
+        { start: 16.4, dur: 13.0, pause: 2.8 },
+        { start: 32.2, dur: 10.6, pause: 0.4 },
+      ];
+      let cumDist = 0;
+      tl.set(walkProxy, { x: startX, dist: 0, dir: pts[1] >= pts[0] ? 1 : -1, moving: 0 }, 0);
+
+      for (let i = 0; i < 3; i++) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        const d = Math.abs(b - a);
+        const dir = b >= a ? 1 : -1;
+        const { start, dur } = times[i];
+        tl.set(walkProxy, { dir }, start);
+        tl.to(walkProxy, { x: b, dist: cumDist + d, duration: dur, ease: "sine.inOut" }, start);
+        tl.to(walkProxy, { moving: 1, duration: 0.7, ease: "power2.out" }, start);
+        tl.to(walkProxy, { moving: 0, duration: 0.8, ease: "power2.in" }, start + dur - 0.8);
+        cumDist += d;
+      }
+      cachedWalkTl = tl;
     }
-    if (sec < 14.5) return { x: w1, dist: Math.abs(w1 - startX), dir: w2 >= w1 ? 1 : -1, moving: 0, endX: w3 };
-    if (sec < 25.3) {
-      const p = easePower2(clamp((sec - 14.5) / 10.8, 0, 1));
-      return { x: lerp(w1, w2, p), dist: Math.abs(w1 - startX) + Math.abs(w2 - w1) * p, dir: w2 >= w1 ? 1 : -1, moving: Math.sin(p * Math.PI), endX: w3 };
-    }
-    if (sec < 30.2) return { x: w2, dist: Math.abs(w1 - startX) + Math.abs(w2 - w1), dir: w3 >= w2 ? 1 : -1, moving: 0, endX: w3 };
-    if (sec < 39.0) {
-      const p = easePower2(clamp((sec - 30.2) / 8.8, 0, 1));
-      return { x: lerp(w2, w3, p), dist: Math.abs(w1 - startX) + Math.abs(w2 - w1) + Math.abs(w3 - w2) * p, dir: w3 >= w2 ? 1 : -1, moving: Math.sin(p * Math.PI), endX: w3 };
-    }
-    return { x: w3, dist: Math.abs(w1 - startX) + Math.abs(w2 - w1) + Math.abs(w3 - w2), dir: w3 >= w2 ? 1 : -1, moving: 0, endX: w3 };
+
+    cachedWalkTl.time(clamp(sec, 0, 44), false);
+    return {
+      x: walkProxy.x,
+      dist: walkProxy.dist,
+      dir: walkProxy.dir,
+      moving: walkProxy.moving,
+    };
   }
 
-  /* Deterministic organic hand-drawn point along a clock hand (u in [0, 1]). */
+  /* ======================== HAND GEOMETRY & 2-BONE ARM IK ======================== */
   function handPoint(angleDeg, u, len, seed) {
     const rad = (angleDeg - 90) * DEG;
     const dx = Math.cos(rad);
     const dy = Math.sin(rad);
     const px = -dy;
     const py = dx;
-    const r = -20 + u * (len + 20);
-    const env = Math.sin(clamp(u, 0, 1) * Math.PI);
-    const wobble = (Math.sin(u * 6.2 + seed * 1.7) * 1.8 + Math.sin(u * 13.5 + seed * 3.1) * 0.75) * env;
+    const r = u * len;
+    const wobble =
+      (Math.sin(u * Math.PI * 2.4 + seed) * 2.4 +
+        Math.sin(u * Math.PI * 5.1 + seed * 1.7) * 1.1) *
+      Math.sin(u * Math.PI);
     return {
       x: 500 + dx * r + px * wobble,
       y: 500 + dy * r + py * wobble,
@@ -240,12 +259,10 @@
     };
   }
 
-  /* Analytical 2-bone Inverse Kinematics (shoulder -> elbow -> wrist).
-     side: -1 for left arm (viewer's left), +1 for right arm (viewer's right). */
   function solveIK(sh, target, L1, L2, side) {
     const vx = target.x - sh.x;
     const vy = target.y - sh.y;
-    const rawD = Math.hypot(vx, vy) || 0.001;
+    const rawD = Math.hypot(vx, vy) || 1;
     const minD = Math.abs(L1 - L2) + 12;
     const maxD = L1 + L2 - 4;
     const d = clamp(rawD, minD, maxD);
@@ -256,7 +273,7 @@
     const e1 = { x: sh.x + Math.cos(baseAngle + a) * L1, y: sh.y + Math.sin(baseAngle + a) * L1 };
     const e2 = { x: sh.x + Math.cos(baseAngle - a) * L1, y: sh.y + Math.sin(baseAngle - a) * L1 };
 
-    const score = (e) => (e.x - sh.x) * side * 2.4 + (e.y - sh.y) * 1.35;
+    const score = (e) => (e.x - sh.x) * side * 1.85 + (e.y - sh.y) * 2.55;
     const elbow = score(e1) >= score(e2) ? e1 : e2;
 
     const wrist = rawD > maxD
@@ -266,26 +283,208 @@
     return { shoulder: sh, elbow, wrist };
   }
 
-  /* Convert a vertical working zone Y (0..1000) into normalized { tiptoe, stand, kneel } weights. */
+  /* ======================== SINGLE-POSE SELECTION (ZERO GHOSTING) ======================== */
   function workingPostureForY(zoneY) {
-    const tiptoe = smoothstep(365, 250, zoneY);
-    const kneel = smoothstep(575, 675, zoneY);
-    const stand = Math.max(0, 1 - tiptoe - kneel);
-    const sum = tiptoe + stand + kneel || 1;
+    if (zoneY < 305) return "tiptoe";
+    if (zoneY > 625) return "kneel";
+    return "stand";
+  }
+
+  // Smooth GSAP vertical anticipation + brief motion blur across pose threshold crossings
+  function workingTransitionEffect(zoneY) {
+    // Near tiptoe threshold (305) or kneel threshold (625)
+    const dTip = Math.abs(zoneY - 305);
+    const dKneel = Math.abs(zoneY - 625);
+    const d = Math.min(dTip, dKneel);
+    if (d >= 26) return { scaleY: 1, offsetY: 0, blur: 0 };
+    const p = 1 - d / 26; // 0..1 peaking at exact swap point
+    const eased = easePower2Out(p);
     return {
-      tiptoe: tiptoe / sum,
-      stand: stand / sum,
-      kneel: kneel / sum,
+      scaleY: 1 - 0.032 * eased,
+      offsetY: 8 * eased,
+      blur: 1.5 * eased,
     };
   }
 
-  /* Compute complete deterministic pose, stool state, walking/carrying weights & hand-ink state. */
+  /* ======================== TIME-OF-DAY STUDIO PALETTE ======================== */
+  function lerpRGB(a, b, t) {
+    return [
+      Math.round(lerp(a[0], b[0], t)),
+      Math.round(lerp(a[1], b[1], t)),
+      Math.round(lerp(a[2], b[2], t)),
+    ];
+  }
+  function rgbStr(c, alpha) {
+    return alpha === undefined
+      ? "rgb(" + c[0] + "," + c[1] + "," + c[2] + ")"
+      : "rgba(" + c[0] + "," + c[1] + "," + c[2] + "," + alpha.toFixed(3) + ")";
+  }
+
+  const TOD_STOPS = [
+    // Night (00:00)
+    {
+      hr: 0.0,
+      wallEdge: [42, 47, 62],
+      wallMid: [66, 72, 90],
+      floorNear: [52, 56, 70],
+      floorFar: [34, 38, 49],
+      seam: [16, 18, 26],
+      sunAlpha: 0.0,
+      sunColor: [255, 210, 150],
+      lampAlpha: 0.36,
+      bodyTint: [28, 36, 58],
+      bodyTintA: 0.28,
+    },
+    // Late Night (04:45)
+    {
+      hr: 4.75,
+      wallEdge: [46, 51, 66],
+      wallMid: [72, 78, 96],
+      floorNear: [56, 60, 74],
+      floorFar: [36, 40, 52],
+      seam: [18, 20, 28],
+      sunAlpha: 0.0,
+      sunColor: [255, 210, 150],
+      lampAlpha: 0.34,
+      bodyTint: [30, 38, 60],
+      bodyTintA: 0.26,
+    },
+    // Dawn (06:15) — soft cool-rose morning studio light
+    {
+      hr: 6.25,
+      wallEdge: [184, 174, 182],
+      wallMid: [236, 224, 224],
+      floorNear: [212, 202, 204],
+      floorFar: [176, 166, 172],
+      seam: [120, 110, 118],
+      sunAlpha: 0.24,
+      sunColor: [255, 226, 220],
+      lampAlpha: 0.04,
+      bodyTint: [238, 205, 210],
+      bodyTintA: 0.08,
+    },
+    // Day (08:30) — bright warm-neutral architectural daylight (matches reference image)
+    {
+      hr: 8.5,
+      wallEdge: [194, 192, 187],
+      wallMid: [237, 236, 232],
+      floorNear: [217, 215, 210],
+      floorFar: [184, 182, 177],
+      seam: [132, 130, 125],
+      sunAlpha: 0.26,
+      sunColor: [255, 253, 248],
+      lampAlpha: 0.0,
+      bodyTint: [255, 252, 245],
+      bodyTintA: 0.0,
+    },
+    // Afternoon Day (15:45)
+    {
+      hr: 15.75,
+      wallEdge: [196, 192, 185],
+      wallMid: [239, 236, 229],
+      floorNear: [218, 214, 207],
+      floorFar: [185, 181, 174],
+      seam: [132, 128, 122],
+      sunAlpha: 0.28,
+      sunColor: [255, 250, 238],
+      lampAlpha: 0.0,
+      bodyTint: [255, 248, 235],
+      bodyTintA: 0.02,
+    },
+    // Golden Hour (17:45) — rich warm amber-gold diagonal sunset glow
+    {
+      hr: 17.75,
+      wallEdge: [176, 134, 98],
+      wallMid: [244, 218, 184],
+      floorNear: [216, 182, 146],
+      floorFar: [164, 130, 98],
+      seam: [110, 78, 54],
+      sunAlpha: 0.44,
+      sunColor: [255, 194, 112],
+      lampAlpha: 0.05,
+      bodyTint: [255, 172, 88],
+      bodyTintA: 0.16,
+    },
+    // Dusk transition (19:30)
+    {
+      hr: 19.5,
+      wallEdge: [76, 74, 92],
+      wallMid: [116, 108, 124],
+      floorNear: [86, 82, 96],
+      floorFar: [56, 54, 68],
+      seam: [28, 26, 36],
+      sunAlpha: 0.08,
+      sunColor: [255, 160, 110],
+      lampAlpha: 0.24,
+      bodyTint: [48, 48, 74],
+      bodyTintA: 0.20,
+    },
+    // Night (20:30)
+    {
+      hr: 20.5,
+      wallEdge: [42, 47, 62],
+      wallMid: [66, 72, 90],
+      floorNear: [52, 56, 70],
+      floorFar: [34, 38, 49],
+      seam: [16, 18, 26],
+      sunAlpha: 0.0,
+      sunColor: [255, 210, 150],
+      lampAlpha: 0.36,
+      bodyTint: [28, 36, 58],
+      bodyTintA: 0.28,
+    },
+    // Wrap 24:00
+    {
+      hr: 24.0,
+      wallEdge: [42, 47, 62],
+      wallMid: [66, 72, 90],
+      floorNear: [52, 56, 70],
+      floorFar: [34, 38, 49],
+      seam: [16, 18, 26],
+      sunAlpha: 0.0,
+      sunColor: [255, 210, 150],
+      lampAlpha: 0.36,
+      bodyTint: [28, 36, 58],
+      bodyTintA: 0.28,
+    },
+  ];
+
+  function getStudioPalette(dayHour) {
+    const h = ((dayHour % 24) + 24) % 24;
+    let a = TOD_STOPS[0];
+    let b = TOD_STOPS[TOD_STOPS.length - 1];
+    for (let i = 0; i < TOD_STOPS.length - 1; i++) {
+      if (h >= TOD_STOPS[i].hr && h <= TOD_STOPS[i + 1].hr) {
+        a = TOD_STOPS[i];
+        b = TOD_STOPS[i + 1];
+        break;
+      }
+    }
+    const span = Math.max(0.001, b.hr - a.hr);
+    const t = smoothstep(0, 1, (h - a.hr) / span);
+    return {
+      wallEdge: lerpRGB(a.wallEdge, b.wallEdge, t),
+      wallMid: lerpRGB(a.wallMid, b.wallMid, t),
+      floorNear: lerpRGB(a.floorNear, b.floorNear, t),
+      floorFar: lerpRGB(a.floorFar, b.floorFar, t),
+      seam: lerpRGB(a.seam, b.seam, t),
+      sunAlpha: lerp(a.sunAlpha, b.sunAlpha, t),
+      sunColor: lerpRGB(a.sunColor, b.sunColor, t),
+      lampAlpha: lerp(a.lampAlpha, b.lampAlpha, t),
+      bodyTint: lerpRGB(a.bodyTint, b.bodyTint, t),
+      bodyTintA: lerp(a.bodyTintA, b.bodyTintA, t),
+    };
+  }
+
+  /* ======================== SCENE STATE COMPUTATION ======================== */
   function computeSceneState(t) {
+    const h24 = t.h % 24;
     const h = t.h % 12;
     const m = t.m;
     const sec = t.s + t.ms / 1000;
-    const contPhase = t.h * 3600 + t.m * 60 + sec;
-    const plan = getMinutePlan(t.h, m);
+    const dayHour = h24 + m / 60 + sec / 3600;
+    const contPhase = h24 * 3600 + m * 60 + sec;
+    const plan = getMinutePlan(h24, m);
 
     const hStepCur = Math.floor(m / 10);
     const hAngleCur = (h + hStepCur / 6) * 30;
@@ -312,6 +511,10 @@
 
     const breath = Math.sin(contPhase * 1.45);
 
+    // Upgrade 4b: Stool step-up when minute hand is near 12 o'clock AND stool is at Center (500)
+    const near12 = (m >= 56 || m <= 3) || (mNext >= 56 || mNext <= 3);
+    const canStepOnStool = near12 && plan.stoolXEnd === 500;
+
     const idealLeanFor = (tx, ty, side) => {
       const lx = clamp((tx - 500) * 0.68 - side * 66, -205, 205);
       const ly = ty < 260
@@ -331,17 +534,18 @@
     const startDrawLean = idealLeanFor(curMinTip.x, curMinTip.y, 1);
     const startX = 500 + startDrawLean.lx;
 
-    const estShoulderY = (zY) => {
-      const wp = workingPostureForY(zY);
-      return wp.tiptoe * 264 + wp.stand * 301 + wp.kneel * 513;
+    const estShoulderY = (zY, onStool) => {
+      if (onStool) return 212;
+      const p = workingPostureForY(zY);
+      return p === "tiptoe" ? 268 : p === "kneel" ? 506 : 308;
     };
-    const idleLeftAt = (lx, ly, zY) => ({
+    const idleLeftAt = (lx, ly, zY, onStool) => ({
       x: 500 + lx - 86 + Math.sin(contPhase * 0.42) * 4,
-      y: estShoulderY(zY) + 224 + ly + Math.cos(contPhase * 0.51) * 4,
+      y: estShoulderY(zY, onStool) + 216 + ly + Math.cos(contPhase * 0.51) * 4,
     });
-    const idleRightAt = (lx, ly, zY) => ({
+    const idleRightAt = (lx, ly, zY, onStool) => ({
       x: 500 + lx + 86 + Math.cos(contPhase * 0.38) * 4,
-      y: estShoulderY(zY) + 222 + ly + Math.sin(contPhase * 0.47) * 4,
+      y: estShoulderY(zY, onStool) + 214 + ly + Math.sin(contPhase * 0.47) * 4,
     });
 
     // Core character & persistent stool state
@@ -351,252 +555,266 @@
     let rightPress = 0;
     let workZoneY = 480;
 
-    // Posture / action weights
-    let sitW = 0;
-    let walkW = 0;
-    let carryW = 0;
-    let workW = 1;
+    // Single-body active pose ("sit" | "walk" | "carry" | "work") — ZERO crossfade ghosting!
+    let activeMode = "work";
+    let transitionBlur = 0;
+    let transitionScaleY = 1.0;
+    let transitionOffsetY = 0;
 
     // Walking & carrying kinematics
-    let walkDir = 1; // +1 walking right, -1 walking left
+    let walkDir = 1;
     let walkDist = 0;
     let carryLiftY = 0;
+    let onStoolFrac = 0; // 0 = floor, 1 = standing on Center wooden stool
 
-    // Persistent stool on floor (ALWAYS visible unless seated or actively carried!)
+    // Persistent floor stool state
     let stoolX = plan.stoolXStart;
     let stoolFloorAlpha = 1.0;
     let stoolLiftY = 0;
 
-    let leftTarget = idleLeftAt(0, 0, 480);
-    let rightTarget = idleRightAt(0, 0, 480);
+    // Marker shake visual cue
+    let markerShakeRot = 0;
 
-    // Helper: where is she standing at sec = 42.5 (end of idle phase)?
-    const idleEndX = plan.mode === "walk" ? plan.walkWaypoints[2] : plan.stoolXEnd;
+    let leftTarget = idleLeftAt(0, 0, 480, false);
+    let rightTarget = idleRightAt(0, 0, 480, false);
 
-    if (sec < 2.2) {
-      // 0.0..2.2s: Pull marker off freshly drawn hand and return to upright stand at startX
-      const p = easePower2Out(clamp(sec / 2.2, 0, 1));
-      workZoneY = lerp(curMinZonePt.y, 480, p);
-      leanX = startDrawLean.lx;
-      leanY = lerp(startDrawLean.ly, 0, p);
-      workW = 1.0;
-      sitW = 0; walkW = 0; carryW = 0;
-      stoolX = plan.stoolXStart;
-      stoolFloorAlpha = 1.0;
+    // Helper: smooth single-body transition cue around a midpoint (no dual-sprite alpha fade!)
+    const applySwapTransition = (t0, t1, curSec, poseBefore, poseAfter) => {
+      const p = clamp((curSec - t0) / Math.max(0.01, t1 - t0), 0, 1);
+      const peak = Math.sin(p * Math.PI); // peaks at 0.5
+      transitionScaleY = 1 - 0.045 * peak;
+      transitionOffsetY = 12 * peak;
+      transitionBlur = 1.6 * peak;
+      return p < 0.5 ? poseBefore : poseAfter;
+    };
 
-      const endRight = idleRightAt(leanX, leanY, workZoneY);
-      const pullOff = { x: curMinTip.x + 18 * p, y: curMinTip.y + 34 * p };
-      rightTarget = lerpPt(pullOff, endRight, p);
-      rightPress = (1 - smoothstep(0.0, 1.3, sec)) * 0.55;
-      leftTarget = idleLeftAt(leanX, leanY, workZoneY);
-      leftPress = 0;
+    const minuteKey = h24 + ":" + m;
 
-      const prevAngle = ((m + 59) % 60) * 6;
-      const prevSeed = ((m + 59) % 60) * 2.3 + h * 7.1;
-      const fade = 1 - smoothstep(0.0, 2.2, sec);
-      if (fade > 0.01) {
-        smudge = { angle: prevAngle, len: M_LEN, seed: prevSeed, alpha: fade * 0.45, prog: 1 };
+    // =========================================================================
+    // PHASE A: 0.0 .. 44.0s — RANDOMIZED BETWEEN-MINUTE BEHAVIOR
+    // =========================================================================
+    if (sec < 44.0) {
+      if (sec < 1.2) {
+        smudge = {
+          angle: mAngleCur, len: M_LEN, seed: mSeedCur,
+          alpha: (1 - smoothstep(0, 1.2, sec)) * 0.42, prog: 1,
+        };
       }
-    } else if (sec < 42.5) {
-      // 2.2..42.5s: Randomized per-minute between-minute behavior!
+
       if (plan.mode === "sit") {
         stoolX = plan.stoolXStart;
-        const distToStool = Math.abs(stoolX - startX);
-        const dirToStool = stoolX >= startX ? 1 : -1;
-        const walkDur = clamp(distToStool / 68, 1.6, 4.4);
-        const arriveT = 2.2 + walkDur;
-        const sitDoneT = arriveT + 1.3;
+        const walkStart = 1.6;
+        const walkDur = clamp(Math.abs(stoolX - startX) / 88, 1.2, 4.4);
+        const walkEnd = walkStart + walkDur;
+        const sitDownEnd = walkEnd + 0.55;
+        const standUpStart = 40.6;
+        const standUpEnd = 41.15;
 
-        if (sec < arriveT) {
-          // Walk smoothly from drawing spot over to the stationary stool
-          const p = easePower2(clamp((sec - 2.2) / walkDur, 0, 1));
-          const curX = lerp(startX, stoolX, p);
-          leanX = curX - 500;
-          walkDir = dirToStool;
-          walkDist = distToStool * p;
-          const ramp = smoothstep(2.2, 2.65, sec) * (1 - smoothstep(arriveT - 0.45, arriveT, sec));
-          walkW = distToStool > 22 ? ramp : 0;
-          workW = 1 - walkW;
-          sitW = 0;
+        if (sec < walkStart) {
+          activeMode = sec < 1.15 ? "work" : applySwapTransition(1.15, walkStart, sec, "work", "walk");
+          const p = smoothstep(0, walkStart, sec);
+          leanX = startDrawLean.lx;
+          leanY = lerp(startDrawLean.ly, 0, p);
+          workZoneY = lerp(curMinZonePt.y, 460, p);
+          rightTarget = lerpPt(curMinTip, idleRightAt(leanX, leanY, workZoneY, false), easeInOut(p));
+          rightPress = (1 - smoothstep(0, 0.7, sec)) * 0.55;
+          leftTarget = idleLeftAt(leanX, leanY, workZoneY, false);
           stoolFloorAlpha = 1.0;
-        } else if (sec < sitDoneT) {
-          // Settle down smoothly onto the stationary stool
-          const p = easePower3Out(clamp((sec - arriveT) / (sitDoneT - arriveT), 0, 1));
+          walkDir = stoolX >= startX ? 1 : -1;
+        } else if (sec < walkEnd) {
+          activeMode = "walk";
+          const p = clamp((sec - walkStart) / walkDur, 0, 1);
+          const ep = easeInOut(p);
+          const curX = lerp(startX, stoolX, ep);
+          leanX = curX - 500;
+          walkDir = stoolX >= startX ? 1 : -1;
+          walkDist = Math.abs(curX - startX);
+          stoolFloorAlpha = 1.0;
+        } else if (sec < sitDownEnd) {
+          activeMode = applySwapTransition(walkEnd, sitDownEnd, sec, "walk", "sit");
           leanX = stoolX - 500;
-          sitW = p;
-          workW = 1 - p;
-          walkW = 0;
-          stoolFloorAlpha = 1 - p; // crossfades cleanly into sit.webp's identical stool
-        } else if (sec < 41.0) {
-          // Sitting calmly & relaxing — ZERO stool sway!
+          walkDir = stoolX >= startX ? 1 : -1;
+          walkDist = Math.abs(stoolX - startX);
+          stoolFloorAlpha = activeMode === "sit" ? 0.0 : 1.0;
+        } else if (sec < standUpStart) {
+          activeMode = "sit";
           leanX = stoolX - 500;
-          sitW = 1.0;
-          workW = 0;
-          walkW = 0;
-          stoolFloorAlpha = 0; // sit.webp renders the stationary stool legs
+          stoolFloorAlpha = 0.0; // sheet-sit already contains the exact 0px-locked stool
+        } else if (sec < standUpEnd) {
+          activeMode = applySwapTransition(standUpStart, standUpEnd, sec, "sit", "walk");
+          leanX = stoolX - 500;
+          walkDir = (500 - stoolX) >= 0 ? 1 : -1;
+          stoolFloorAlpha = activeMode === "sit" ? 0.0 : 1.0;
         } else {
-          // 41.0..42.5s: Stand up cleanly from the stool
-          const p = easePower2(clamp((sec - 41.0) / 1.5, 0, 1));
-          leanX = stoolX - 500;
-          sitW = 1 - p;
-          workW = p;
-          walkW = 0;
-          stoolFloorAlpha = p; // empty stool remains planted on the floor!
+          activeMode = "walk";
+          const preTgt = idealLeanFor(curMinTip.x, curMinTip.y, -1);
+          const destX = canStepOnStool ? 500 : 500 + preTgt.lx;
+          const p = clamp((sec - standUpEnd) / (44.0 - standUpEnd), 0, 1);
+          const ep = easeInOut(p);
+          const curX = lerp(stoolX, destX, ep);
+          leanX = curX - 500;
+          walkDir = destX >= stoolX ? 1 : -1;
+          walkDist = Math.abs(curX - stoolX);
+          stoolFloorAlpha = 1.0;
         }
       } else if (plan.mode === "walk") {
-        // Casual studio walk behind frosted glass while empty stool sits solidly on the floor!
         stoolX = plan.stoolXStart;
         stoolFloorAlpha = 1.0;
-        const minuteKey = t.h + ":" + m + ":" + Math.round(startX);
-        const wk = evalWalkTimeline(minuteKey, startX, plan.walkWaypoints, sec);
-        leanX = wk.x - 500;
-        walkDir = wk.dir;
-        walkDist = wk.dist;
-        walkW = clamp(wk.moving, 0, 1);
-        workW = 1 - walkW;
-        sitW = 0;
-        carryW = 0;
-      } else {
-        // plan.mode === "move": Walk to stool -> pick up -> carry to new slot -> set down -> sit!
-        const sx0 = plan.stoolXStart;
-        const sx1 = plan.stoolXEnd;
-        const dToStool = Math.abs(sx0 - startX);
-        const dirToStool = sx0 >= startX ? 1 : -1;
-        const dCarry = Math.abs(sx1 - sx0);
-        const dirCarry = sx1 >= sx0 ? 1 : -1;
 
-        const walk1Dur = clamp(dToStool / 72, 1.4, 3.8);
-        const tArriveStool = 2.2 + walk1Dur;
-        const tPickDone = tArriveStool + 1.5;
-        const carryDur = clamp(dCarry / 52, 3.6, 6.2);
-        const tCarryDone = tPickDone + carryDur;
-        const tSetDone = tCarryDone + 1.5;
-        const tSitDone = tSetDone + 1.3;
-
-        if (sec < tArriveStool) {
-          // Walk to current stool position
-          const p = easePower2(clamp((sec - 2.2) / walk1Dur, 0, 1));
-          leanX = lerp(startX, sx0, p) - 500;
-          walkDir = dirToStool;
-          walkDist = dToStool * p;
-          const ramp = smoothstep(2.2, 2.6, sec) * (1 - smoothstep(tArriveStool - 0.4, tArriveStool, sec));
-          walkW = dToStool > 20 ? ramp : 0;
-          workW = 1 - walkW;
-          stoolX = sx0;
-          stoolFloorAlpha = 1.0;
-        } else if (sec < tPickDone) {
-          // Pick up the stool off the floor with GSAP easing
-          const p = easePower2(clamp((sec - tArriveStool) / (tPickDone - tArriveStool), 0, 1));
-          leanX = sx0 - 500;
-          walkDir = dirCarry;
-          walkDist = dToStool;
-          carryW = p;
-          workW = 1 - p;
-          walkW = 0;
-          stoolX = sx0;
-          stoolFloorAlpha = 1 - p;
-          stoolLiftY = -p * 18;
-          carryLiftY = (1 - p) * 10;
-        } else if (sec < tCarryDone) {
-          // Carry the wooden stool across the studio to its NEW position sx1!
-          const p = easePower2(clamp((sec - tPickDone) / carryDur, 0, 1));
-          const curX = lerp(sx0, sx1, p);
-          leanX = curX - 500;
-          walkDir = dirCarry;
-          walkDist = dToStool + dCarry * p;
-          carryW = 1.0;
-          workW = 0;
-          walkW = 0;
-          sitW = 0;
-          stoolX = curX;
-          stoolFloorAlpha = 0; // stool is in her hands in carry-stool.webp!
-        } else if (sec < tSetDone) {
-          // Set the stool firmly down on the studio floor at sx1!
-          const p = easePower3Out(clamp((sec - tCarryDone) / (tSetDone - tCarryDone), 0, 1));
-          leanX = sx1 - 500;
-          walkDir = dirCarry;
-          walkDist = dToStool + dCarry;
-          carryW = 1 - p;
-          workW = p;
-          stoolX = sx1;
-          stoolFloorAlpha = p;
-          stoolLiftY = -(1 - p) * 14;
-        } else if (sec < tSitDone) {
-          // Sit down on the stool in its new spot sx1!
-          const p = easePower3Out(clamp((sec - tSetDone) / (tSitDone - tSetDone), 0, 1));
-          leanX = sx1 - 500;
-          sitW = p;
-          workW = 1 - p;
-          stoolX = sx1;
-          stoolFloorAlpha = 1 - p;
-        } else if (sec < 41.0) {
-          // Relax calmly seated at new position sx1 (zero stool sway!)
-          leanX = sx1 - 500;
-          sitW = 1.0;
-          workW = 0;
-          stoolX = sx1;
-          stoolFloorAlpha = 0;
+        if (sec < 1.8) {
+          activeMode = sec < 1.25 ? "work" : applySwapTransition(1.25, 1.8, sec, "work", "walk");
+          const p = smoothstep(0, 1.8, sec);
+          leanX = startDrawLean.lx;
+          leanY = lerp(startDrawLean.ly, 0, p);
+          workZoneY = lerp(curMinZonePt.y, 460, p);
+          rightTarget = lerpPt(curMinTip, idleRightAt(leanX, leanY, workZoneY, false), easeInOut(p));
+          rightPress = (1 - smoothstep(0, 0.7, sec)) * 0.55;
+          leftTarget = idleLeftAt(leanX, leanY, workZoneY, false);
+          walkDir = plan.walkWaypoints[0] >= startX ? 1 : -1;
         } else {
-          // Stand up from new stool position sx1 (stool stays planted at sx1!)
-          const p = easePower2(clamp((sec - 41.0) / 1.5, 0, 1));
-          leanX = sx1 - 500;
-          sitW = 1 - p;
-          workW = p;
-          stoolX = sx1;
-          stoolFloorAlpha = p;
+          const wk = evalWalkTimeline(minuteKey, startX, plan.walkWaypoints, sec);
+          leanX = wk.x - 500;
+          walkDir = wk.dir;
+          walkDist = wk.dist;
+          activeMode = "walk";
+        }
+      } else {
+        // "move": walk to old stool -> pick up & carry to new slot -> set down & sit!
+        const xOld = plan.stoolXStart;
+        const xNew = plan.stoolXEnd;
+        const tWalkToOldEnd = 1.6 + clamp(Math.abs(xOld - startX) / 88, 1.4, 3.8);
+        const tPickEnd = tWalkToOldEnd + 0.8;
+        const carryDur = clamp(Math.abs(xNew - xOld) / 68, 2.8, 5.2);
+        const tCarryEnd = tPickEnd + carryDur;
+        const tSetEnd = tCarryEnd + 0.8;
+        const tSitEnd = tSetEnd + 0.5;
+        const standUpStart = 40.6;
+        const standUpEnd = 41.15;
+
+        if (sec < 1.6) {
+          activeMode = sec < 1.1 ? "work" : applySwapTransition(1.1, 1.6, sec, "work", "walk");
+          const p = smoothstep(0, 1.6, sec);
+          leanX = startDrawLean.lx;
+          leanY = lerp(startDrawLean.ly, 0, p);
+          workZoneY = lerp(curMinZonePt.y, 460, p);
+          rightTarget = lerpPt(curMinTip, idleRightAt(leanX, leanY, workZoneY, false), easeInOut(p));
+          rightPress = (1 - smoothstep(0, 0.7, sec)) * 0.55;
+          leftTarget = idleLeftAt(leanX, leanY, workZoneY, false);
+          stoolX = xOld;
+          stoolFloorAlpha = 1.0;
+          walkDir = xOld >= startX ? 1 : -1;
+        } else if (sec < tWalkToOldEnd) {
+          activeMode = "walk";
+          const p = clamp((sec - 1.6) / (tWalkToOldEnd - 1.6), 0, 1);
+          const ep = easeInOut(p);
+          const curX = lerp(startX, xOld, ep);
+          leanX = curX - 500;
+          walkDir = xOld >= startX ? 1 : -1;
+          walkDist = Math.abs(curX - startX);
+          stoolX = xOld;
+          stoolFloorAlpha = 1.0;
+        } else if (sec < tPickEnd) {
+          activeMode = applySwapTransition(tWalkToOldEnd, tPickEnd, sec, "walk", "carry");
+          const p = clamp((sec - tWalkToOldEnd) / (tPickEnd - tWalkToOldEnd), 0, 1);
+          leanX = xOld - 500;
+          walkDir = xNew >= xOld ? 1 : -1;
+          stoolX = xOld;
+          stoolLiftY = -28 * easePower2Out(p);
+          stoolFloorAlpha = activeMode === "carry" ? 0.0 : 1.0;
+        } else if (sec < tCarryEnd) {
+          activeMode = "carry";
+          const p = clamp((sec - tPickEnd) / carryDur, 0, 1);
+          const ep = easeInOut(p);
+          const curX = lerp(xOld, xNew, ep);
+          leanX = curX - 500;
+          walkDir = xNew >= xOld ? 1 : -1;
+          walkDist = Math.abs(curX - xOld);
+          carryLiftY = Math.sin(p * Math.PI) * 5;
+          stoolX = curX;
+          stoolFloorAlpha = 0.0;
+        } else if (sec < tSetEnd) {
+          activeMode = applySwapTransition(tCarryEnd, tSetEnd, sec, "carry", "walk");
+          const p = clamp((sec - tCarryEnd) / (tSetEnd - tCarryEnd), 0, 1);
+          leanX = xNew - 500;
+          walkDir = xNew >= xOld ? 1 : -1;
+          stoolX = xNew;
+          stoolLiftY = -22 * (1 - easePower3Out(p));
+          stoolFloorAlpha = activeMode === "carry" ? 0.0 : 1.0;
+        } else if (sec < tSitEnd) {
+          activeMode = applySwapTransition(tSetEnd, tSitEnd, sec, "walk", "sit");
+          leanX = xNew - 500;
+          stoolX = xNew;
+          stoolFloorAlpha = activeMode === "sit" ? 0.0 : 1.0;
+        } else if (sec < standUpStart) {
+          activeMode = "sit";
+          leanX = xNew - 500;
+          stoolX = xNew;
+          stoolFloorAlpha = 0.0;
+        } else if (sec < standUpEnd) {
+          activeMode = applySwapTransition(standUpStart, standUpEnd, sec, "sit", "walk");
+          leanX = xNew - 500;
+          stoolX = xNew;
+          walkDir = (500 - xNew) >= 0 ? 1 : -1;
+          stoolFloorAlpha = activeMode === "sit" ? 0.0 : 1.0;
+        } else {
+          activeMode = "walk";
+          const preTgt = idealLeanFor(curMinTip.x, curMinTip.y, -1);
+          const destX = canStepOnStool ? 500 : 500 + preTgt.lx;
+          const p = clamp((sec - standUpEnd) / (44.0 - standUpEnd), 0, 1);
+          const ep = easeInOut(p);
+          const curX = lerp(xNew, destX, ep);
+          leanX = curX - 500;
+          walkDir = destX >= xNew ? 1 : -1;
+          walkDist = Math.abs(curX - xNew);
+          stoolX = xNew;
+          stoolFloorAlpha = 1.0;
         }
       }
-
-      leftTarget = idleLeftAt(leanX, leanY, 480);
-      rightTarget = idleRightAt(leanX, leanY, 480);
     } else if (sec < 47.0) {
-      // 42.5..47.0s: Walk from idle spot to next hand's working X, then rise/kneel & reach rag
+      // =========================================================================
+      // PHASE B: 44.0 .. 47.0s — STEP INTO WORKING POSITION (+ STEP UP ON STOOL IF NEAR 12!)
+      // =========================================================================
       stoolX = plan.stoolXEnd;
       stoolFloorAlpha = 1.0;
+      const p = clamp((sec - 44.0) / 3.0, 0, 1);
+      const ep = easeInOut(p);
+      const firstTip = updateHour
+        ? handPoint(hAngleCur, 1, H_LEN, hSeedCur)
+        : handPoint(mAngleCur, 1, M_LEN, mSeedCur);
+      const firstZoneY = updateHour ? curHourZonePt.y : curMinZonePt.y;
+      const tgtLean = idealLeanFor(firstTip.x, firstTip.y, -1);
 
-      const firstAngle = updateHour ? hAngleCur : mAngleCur;
-      const firstLen = updateHour ? H_LEN : M_LEN;
-      const firstSeed = updateHour ? hSeedCur : mSeedCur;
-      const tip = handPoint(firstAngle, 1.0, firstLen, firstSeed);
-      const zonePt = updateHour ? curHourZonePt : curMinZonePt;
-      const targetZoneY = lerp(zonePt.y, tip.y, 0.35);
-
-      const tgtLean = idealLeanFor(tip.x, tip.y, -1);
-      const targetX = 500 + tgtLean.lx;
-      const moveDist = Math.abs(targetX - idleEndX);
-      const moveDir = targetX >= idleEndX ? 1 : -1;
+      const fromX = plan.mode === "walk" ? plan.walkWaypoints[2] : (canStepOnStool ? 500 : 500 + tgtLean.lx);
+      const destX = canStepOnStool ? 500 : 500 + tgtLean.lx;
+      const curX = lerp(fromX, destX, ep);
+      leanX = curX - 500;
+      leanY = lerp(0, canStepOnStool ? 0 : tgtLean.ly, ep);
+      workZoneY = lerp(460, firstZoneY, ep);
 
       if (sec < 45.2) {
-        const p = easePower2(clamp((sec - 42.5) / 2.7, 0, 1));
-        const curX = lerp(idleEndX, targetX, p);
-        leanX = curX - 500;
-        leanY = lerp(0, tgtLean.ly, smoothstep(44.2, 45.6, sec));
-        workZoneY = lerp(480, targetZoneY, smoothstep(44.2, 45.6, sec));
-        walkDir = moveDir;
-        walkDist = moveDist * p;
-        const ramp = smoothstep(42.5, 42.95, sec) * (1 - smoothstep(44.65, 45.2, sec));
-        walkW = moveDist > 26 ? ramp : 0;
-        workW = 1 - walkW;
+        activeMode = sec < 44.8 ? "walk" : applySwapTransition(44.8, 45.2, sec, "walk", "work");
+        walkDir = destX >= fromX ? 1 : -1;
+        walkDist = Math.abs(curX - fromX) + 420;
       } else {
-        const p = easePower2(clamp((sec - 45.2) / 1.8, 0, 1));
-        leanX = tgtLean.lx;
-        leanY = lerp(tgtLean.ly * 0.45, tgtLean.ly, p);
-        workZoneY = lerp(lerp(480, targetZoneY, 0.55), targetZoneY, p);
-        walkW = 0;
-        workW = 1.0;
+        activeMode = "work";
       }
 
-      const startL = idleLeftAt(leanX, leanY, workZoneY);
-      const reachP = easePower2(clamp((sec - 44.8) / 2.2, 0, 1));
-      leftTarget = lerpPt(startL, tip, reachP);
-      leftPress = smoothstep(45.8, 47.0, sec);
-      rightTarget = idleRightAt(leanX, leanY, workZoneY);
-      rightPress = 0;
+      if (canStepOnStool) {
+        onStoolFrac = easePower3Out(clamp((sec - 45.3) / 1.1, 0, 1));
+      }
+
+      leftTarget = lerpPt(idleLeftAt(leanX, leanY, workZoneY, onStoolFrac > 0.5), firstTip, smoothstep(45.2, 47.0, sec));
+      leftPress = smoothstep(46.0, 47.0, sec);
+      rightTarget = idleRightAt(leanX, leanY, workZoneY, onStoolFrac > 0.5);
+      rightPress = 0.04;
     } else if (sec < 53.5) {
-      // 47.0..53.5s: EXACT existing wiping phase (rag scrubbing + fading wipe smudge)
+      // =========================================================================
+      // PHASE C: 47.0 .. 53.5s — EXACT WIPING/ERASING PHASE (+ MARKER SHAKE AT 52.8..53.5!)
+      // =========================================================================
       stoolX = plan.stoolXEnd;
       stoolFloorAlpha = 1.0;
-      sitW = 0; walkW = 0; carryW = 0; workW = 1.0;
+      activeMode = "work";
+      if (canStepOnStool) onStoolFrac = 1.0;
 
       if (!updateHour) {
         const p = clamp((sec - 47.0) / 6.5, 0, 1);
@@ -613,11 +831,12 @@
 
         workZoneY = lerp(curMinZonePt.y, basePt.y, 0.35);
         const tgtLean = idealLeanFor(basePt.x, basePt.y, -1);
-        leanX = tgtLean.lx; leanY = tgtLean.ly;
+        leanX = canStepOnStool ? clamp(tgtLean.lx * 0.25, -24, 24) : tgtLean.lx;
+        leanY = canStepOnStool ? 0 : tgtLean.ly;
 
         leftTarget = ragPt;
         leftPress = 1.0;
-        rightTarget = idleRightAt(leanX, leanY, workZoneY);
+        rightTarget = idleRightAt(leanX, leanY, workZoneY, onStoolFrac > 0.5);
         rightPress = 0.04;
 
         minHand = { angle: mAngleCur, seed: mSeedCur, uStart: 0, uEnd: Math.max(0, u), smear: 1 };
@@ -632,9 +851,10 @@
           const ragPt = { x: basePt.x + basePt.px * scrubPerp, y: basePt.y + basePt.py * scrubPerp };
           workZoneY = lerp(curHourZonePt.y, basePt.y, 0.35);
           const tgtLean = idealLeanFor(basePt.x, basePt.y, -1);
-          leanX = tgtLean.lx; leanY = tgtLean.ly;
+          leanX = canStepOnStool ? clamp(tgtLean.lx * 0.25, -24, 24) : tgtLean.lx;
+          leanY = canStepOnStool ? 0 : tgtLean.ly;
           leftTarget = ragPt; leftPress = 1.0;
-          rightTarget = idleRightAt(leanX, leanY, workZoneY); rightPress = 0.04;
+          rightTarget = idleRightAt(leanX, leanY, workZoneY, onStoolFrac > 0.5); rightPress = 0.04;
           hourHand = { angle: hAngleCur, seed: hSeedCur, uStart: 0, uEnd: Math.max(0, u), smear: 1 };
           smudge = { angle: hAngleCur, len: H_LEN, seed: hSeedCur, alpha: 0.9, prog: eraseFrac };
         } else {
@@ -646,20 +866,36 @@
           const ragPt = { x: basePt.x + basePt.px * scrubPerp, y: basePt.y + basePt.py * scrubPerp };
           workZoneY = lerp(curMinZonePt.y, basePt.y, 0.35);
           const tgtLean = idealLeanFor(basePt.x, basePt.y, -1);
-          leanX = tgtLean.lx; leanY = tgtLean.ly;
+          leanX = canStepOnStool ? clamp(tgtLean.lx * 0.25, -24, 24) : tgtLean.lx;
+          leanY = canStepOnStool ? 0 : tgtLean.ly;
           leftTarget = ragPt; leftPress = 1.0;
-          rightTarget = idleRightAt(leanX, leanY, workZoneY); rightPress = 0.04;
+          rightTarget = idleRightAt(leanX, leanY, workZoneY, onStoolFrac > 0.5); rightPress = 0.04;
           hourHand = null;
           minHand = { angle: mAngleCur, seed: mSeedCur, uStart: 0, uEnd: Math.max(0, u), smear: 1 };
           smudge = { angle: mAngleCur, len: M_LEN, seed: mSeedCur, alpha: 0.95, prog: eraseFrac };
           smudge2 = { angle: hAngleCur, len: H_LEN, seed: hSeedCur, alpha: 0.7 * (1 - p * 0.4), prog: 1 };
         }
       }
+
+      // Upgrade 4a: Seeded snappy 2-flick marker shake (52.8..53.5s) right before drawing!
+      if (plan.shakeMarker && sec >= 52.8) {
+        const sp = clamp((sec - 52.8) / 0.7, 0, 1);
+        const env = Math.sin(sp * Math.PI);
+        const flick = Math.sin(sp * Math.PI * 4) * easeBackOut(env);
+        rightTarget = {
+          x: rightTarget.x + flick * 22,
+          y: rightTarget.y - 36 * env + Math.abs(flick) * 14,
+        };
+        markerShakeRot = flick * 0.42;
+      }
     } else if (sec < 59.6) {
-      // 53.5..59.6s: EXACT existing drawing phase (stroke-by-stroke marker drawing)
+      // =========================================================================
+      // PHASE D: 53.5 .. 59.6s — EXACT DRAWING PHASE (STROKE-BY-STROKE)
+      // =========================================================================
       stoolX = plan.stoolXEnd;
       stoolFloorAlpha = 1.0;
-      sitW = 0; walkW = 0; carryW = 0; workW = 1.0;
+      activeMode = "work";
+      if (canStepOnStool) onStoolFrac = 1.0;
 
       const smudgeFade = 1 - smoothstep(54.0, 61.5, sec);
       smudge = { angle: mAngleCur, len: M_LEN, seed: mSeedCur, alpha: smudgeFade * 0.85, prog: 1 };
@@ -677,9 +913,9 @@
           workZoneY = lerp(curMinZonePt.y, nextMinZonePt.y, ap);
           const hubLean = idealLeanFor(startPt.x, startPt.y, 1);
           const prevLean = idealLeanFor(500, 500, -1);
-          leanX = lerp(prevLean.lx, hubLean.lx, ap);
-          leanY = lerp(prevLean.ly, hubLean.ly, ap);
-          rightTarget = lerpPt(idleRightAt(prevLean.lx, prevLean.ly, workZoneY), startPt, easeInOut(ap));
+          leanX = canStepOnStool ? 0 : lerp(prevLean.lx, hubLean.lx, ap);
+          leanY = canStepOnStool ? 0 : lerp(prevLean.ly, hubLean.ly, ap);
+          rightTarget = lerpPt(idleRightAt(prevLean.lx, prevLean.ly, workZoneY, onStoolFrac > 0.5), startPt, easeInOut(ap));
           rightPress = smoothstep(53.85, 54.3, sec);
           minHand = null;
         } else {
@@ -688,20 +924,22 @@
           const nibPt = handPoint(mAngleNext, drawFrac, M_LEN, mSeedNext);
           workZoneY = lerp(nextMinZonePt.y, nibPt.y, 0.35);
           const tgtLean = idealLeanFor(nibPt.x, nibPt.y, 1);
-          leanX = tgtLean.lx; leanY = tgtLean.ly;
+          leanX = canStepOnStool ? clamp(tgtLean.lx * 0.25, -24, 24) : tgtLean.lx;
+          leanY = canStepOnStool ? 0 : tgtLean.ly;
           rightTarget = nibPt;
           rightPress = 1.0;
           minHand = { angle: mAngleNext, seed: mSeedNext, uStart: 0, uEnd: drawFrac, smear: 0 };
         }
-        leftTarget = lerpPt({ x: 500, y: 500 }, idleLeftAt(leanX, leanY, workZoneY), ragDropP);
+        leftTarget = lerpPt({ x: 500, y: 500 }, idleLeftAt(leanX, leanY, workZoneY, onStoolFrac > 0.5), ragDropP);
       } else {
         if (sec < 54.1) {
           const ap = smoothstep(53.5, 54.1, sec);
           const hubPt = handPoint(hAngleNext, 0, H_LEN, hSeedNext);
           workZoneY = lerp(curMinZonePt.y, nextHourZonePt.y, ap);
           const hubLean = idealLeanFor(hubPt.x, hubPt.y, 1);
-          leanX = hubLean.lx; leanY = hubLean.ly;
-          rightTarget = lerpPt(idleRightAt(leanX, leanY, workZoneY), hubPt, ap);
+          leanX = canStepOnStool ? 0 : hubLean.lx;
+          leanY = canStepOnStool ? 0 : hubLean.ly;
+          rightTarget = lerpPt(idleRightAt(leanX, leanY, workZoneY, onStoolFrac > 0.5), hubPt, ap);
           rightPress = smoothstep(53.7, 54.1, sec);
           hourHand = null; minHand = null;
         } else if (sec < 56.0) {
@@ -710,7 +948,8 @@
           const nibPt = handPoint(hAngleNext, drawFrac, H_LEN, hSeedNext);
           workZoneY = lerp(nextHourZonePt.y, nibPt.y, 0.35);
           const tgtLean = idealLeanFor(nibPt.x, nibPt.y, 1);
-          leanX = tgtLean.lx; leanY = tgtLean.ly;
+          leanX = canStepOnStool ? clamp(tgtLean.lx * 0.25, -24, 24) : tgtLean.lx;
+          leanY = canStepOnStool ? 0 : tgtLean.ly;
           rightTarget = nibPt; rightPress = 1.0;
           hourHand = { angle: hAngleNext, seed: hSeedNext, uStart: 0, uEnd: drawFrac, smear: 0 };
           minHand = null;
@@ -721,7 +960,8 @@
           const mid = lerpPt(hTip, mStart, rp);
           workZoneY = lerp(nextHourZonePt.y, nextMinZonePt.y, rp);
           const tgtLean = idealLeanFor(mid.x, mid.y, 1);
-          leanX = tgtLean.lx; leanY = tgtLean.ly;
+          leanX = canStepOnStool ? clamp(tgtLean.lx * 0.25, -24, 24) : tgtLean.lx;
+          leanY = canStepOnStool ? 0 : tgtLean.ly;
           rightTarget = mid; rightPress = 0.45;
           hourHand = { angle: hAngleNext, seed: hSeedNext, uStart: 0, uEnd: 1, smear: 0 };
           minHand = null;
@@ -731,27 +971,30 @@
           const nibPt = handPoint(mAngleNext, drawFrac, M_LEN, mSeedNext);
           workZoneY = lerp(nextMinZonePt.y, nibPt.y, 0.35);
           const tgtLean = idealLeanFor(nibPt.x, nibPt.y, 1);
-          leanX = tgtLean.lx; leanY = tgtLean.ly;
+          leanX = canStepOnStool ? clamp(tgtLean.lx * 0.25, -24, 24) : tgtLean.lx;
+          leanY = canStepOnStool ? 0 : tgtLean.ly;
           rightTarget = nibPt; rightPress = 1.0;
           hourHand = { angle: hAngleNext, seed: hSeedNext, uStart: 0, uEnd: 1, smear: 0 };
           minHand = { angle: mAngleNext, seed: mSeedNext, uStart: 0, uEnd: drawFrac, smear: 0 };
         }
-        leftTarget = lerpPt({ x: 500, y: 500 }, idleLeftAt(leanX, leanY, workZoneY), ragDropP);
+        leftTarget = lerpPt({ x: 500, y: 500 }, idleLeftAt(leanX, leanY, workZoneY, onStoolFrac > 0.5), ragDropP);
       }
     } else {
       // 59.6..60.0s: finish stroke
       stoolX = plan.stoolXEnd;
       stoolFloorAlpha = 1.0;
-      sitW = 0; walkW = 0; carryW = 0; workW = 1.0;
+      activeMode = "work";
+      if (canStepOnStool) onStoolFrac = 1.0;
 
       const p = smoothstep(59.6, 60.0, sec);
       const nextTip = handPoint(mAngleNext, 1, M_LEN, mSeedNext);
       workZoneY = lerp(nextMinZonePt.y, nextTip.y, 0.35);
       const tgtLean = idealLeanFor(nextTip.x, nextTip.y, 1);
-      leanX = tgtLean.lx; leanY = tgtLean.ly;
+      leanX = canStepOnStool ? clamp(tgtLean.lx * 0.25, -24, 24) : tgtLean.lx;
+      leanY = canStepOnStool ? 0 : tgtLean.ly;
       rightTarget = nextTip;
       rightPress = lerp(1.0, 0.55, p);
-      leftTarget = idleLeftAt(leanX, leanY, workZoneY);
+      leftTarget = idleLeftAt(leanX, leanY, workZoneY, onStoolFrac > 0.5);
       leftPress = 0;
       hourHand = updateHour
         ? { angle: hAngleNext, seed: hSeedNext, uStart: 0, uEnd: 1, smear: 0 }
@@ -760,29 +1003,129 @@
       smudge = { angle: mAngleCur, len: M_LEN, seed: mSeedCur, alpha: 0.45, prog: 1 };
     }
 
-    const wp = workingPostureForY(workZoneY);
-    const weights = {
-      sit: sitW,
-      walk: walkW,
-      carry: carryW,
-      tiptoe: workW * wp.tiptoe,
-      stand: workW * wp.stand,
-      kneel: workW * wp.kneel,
-      work: workW,
-    };
+    // Determine single working posture & any vertical anticipation transition
+    const workPose = onStoolFrac > 0.35 ? "stand" : workingPostureForY(workZoneY);
+    if (activeMode === "work" && onStoolFrac <= 0.35) {
+      const fx = workingTransitionEffect(workZoneY);
+      transitionScaleY *= fx.scaleY;
+      transitionOffsetY += fx.offsetY;
+      transitionBlur = Math.max(transitionBlur, fx.blur);
+    }
+
+    // Head gaze target (Upgrade 2b)
+    let gazeTarget = { x: 500, y: 420 };
+    if (rightPress > 0.25) gazeTarget = rightTarget;
+    else if (leftPress > 0.25) gazeTarget = leftTarget;
+    else gazeTarget = curMinTip;
 
     return {
-      leanX, leanY, breath, contPhase, weights,
+      dayHour,
+      leanX, leanY, breath, contPhase,
+      activeMode, workPose, onStoolFrac,
+      transitionBlur, transitionScaleY, transitionOffsetY,
       walkDir, walkDist, carryLiftY,
       stoolX, stoolFloorAlpha, stoolLiftY,
       leftTarget, rightTarget, leftPress, rightPress,
+      markerShakeRot, gazeTarget,
       hourHand, minHand, smudge, smudge2, H_LEN, M_LEN,
     };
   }
 
-  /* ======================== DRAWING HELPERS (1000x1000 logical space) ======================== */
+  /* ======================== ENCLOSED CYLINDRICAL STUDIO ROOM & FLOOR ======================== */
+  function drawStudioRoom(ctx, pal) {
+    // 1. Curved cylindrical back wall (0 .. FLOOR_HORIZON_Y)
+    const wallH = FLOOR_HORIZON_Y;
+    const cylGrad = ctx.createLinearGradient(54, 0, 946, 0);
+    cylGrad.addColorStop(0.0, rgbStr(pal.wallEdge));
+    cylGrad.addColorStop(0.24, rgbStr(pal.wallMid));
+    cylGrad.addColorStop(0.50, rgbStr(lerpRGB(pal.wallMid, [255, 255, 255], pal.lampAlpha > 0.15 ? 0.06 : 0.14)));
+    cylGrad.addColorStop(0.76, rgbStr(pal.wallMid));
+    cylGrad.addColorStop(1.0, rgbStr(pal.wallEdge));
+    ctx.fillStyle = cylGrad;
+    ctx.fillRect(0, 0, 1000, wallH + 2);
 
-  function skinGrad(ctx, x1, y1, x2, y2) {
+    // Subtle vertical ambient shading on curved wall (slightly cooler/darker near top & baseboard)
+    const vWall = ctx.createLinearGradient(0, 54, 0, wallH);
+    vWall.addColorStop(0.0, "rgba(20, 24, 34, 0.10)");
+    vWall.addColorStop(0.28, "rgba(255, 255, 255, 0.04)");
+    vWall.addColorStop(0.84, "rgba(20, 24, 34, 0.02)");
+    vWall.addColorStop(1.0, rgbStr(pal.seam, 0.24));
+    ctx.fillStyle = vWall;
+    ctx.fillRect(0, 0, 1000, wallH + 2);
+
+    // 2. Distinct flat perspective studio floor plane (FLOOR_HORIZON_Y .. 1000)
+    const floorGrad = ctx.createLinearGradient(0, wallH, 0, 960);
+    floorGrad.addColorStop(0.0, rgbStr(pal.floorFar));
+    floorGrad.addColorStop(0.35, rgbStr(pal.floorNear));
+    floorGrad.addColorStop(1.0, rgbStr(lerpRGB(pal.floorFar, [0, 0, 0], 0.10)));
+    ctx.fillStyle = floorGrad;
+    ctx.fillRect(0, wallH, 1000, 1000 - wallH);
+
+    // Subtle perspective matte wood/concrete studio floor seams converging gently toward vanishing point
+    ctx.save();
+    ctx.strokeStyle = rgbStr(pal.seam, 0.11);
+    ctx.lineWidth = 1.2;
+    const vx = 500, vy = 560;
+    for (let i = -5; i <= 5; i++) {
+      const xTop = 500 + i * 74;
+      const dx = xTop - vx;
+      const dy = wallH - vy;
+      const scaleBot = (980 - vy) / dy;
+      ctx.beginPath();
+      ctx.moveTo(xTop, wallH);
+      ctx.lineTo(vx + dx * scaleBot, 980);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Soft architectural baseboard / wall-to-floor horizon crease shadow
+    const seamGrad = ctx.createLinearGradient(0, wallH - 5, 0, wallH + 10);
+    seamGrad.addColorStop(0.0, rgbStr(pal.seam, 0.0));
+    seamGrad.addColorStop(0.36, rgbStr(pal.seam, 0.26));
+    seamGrad.addColorStop(0.50, rgbStr(pal.seam, 0.18));
+    seamGrad.addColorStop(1.0, rgbStr(pal.seam, 0.0));
+    ctx.fillStyle = seamGrad;
+    ctx.fillRect(0, wallH - 5, 1000, 15);
+
+    // 3. Directional Dawn / Day / Golden Hour diagonal studio skylight / sunset wash
+    if (pal.sunAlpha > 0.01) {
+      const sunGrad = ctx.createLinearGradient(70, 50, 740, 760);
+      sunGrad.addColorStop(0.0, rgbStr(pal.sunColor, pal.sunAlpha));
+      sunGrad.addColorStop(0.45, rgbStr(pal.sunColor, pal.sunAlpha * 0.35));
+      sunGrad.addColorStop(1.0, rgbStr(pal.sunColor, 0));
+      ctx.fillStyle = sunGrad;
+      ctx.fillRect(0, 0, 1000, 1000);
+    }
+
+    // 4. Night warm overhead studio lamp soft diffused glow + floor pool
+    if (pal.lampAlpha > 0.01) {
+      ctx.save();
+      const glow = ctx.createRadialGradient(500, 180, 30, 500, 440, 490);
+      glow.addColorStop(0.0, "rgba(255, 232, 186, " + (pal.lampAlpha * 1.05).toFixed(3) + ")");
+      glow.addColorStop(0.35, "rgba(255, 214, 156, " + (pal.lampAlpha * 0.56).toFixed(3) + ")");
+      glow.addColorStop(0.72, "rgba(255, 198, 136, " + (pal.lampAlpha * 0.16).toFixed(3) + ")");
+      glow.addColorStop(1.0, "rgba(255, 190, 120, 0)");
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, 0, 1000, 1000);
+
+      ctx.save();
+      ctx.translate(500, 882);
+      ctx.scale(1, 0.34);
+      const pool = ctx.createRadialGradient(0, 0, 18, 0, 0, 290);
+      pool.addColorStop(0.0, "rgba(255, 220, 166, " + (pal.lampAlpha * 0.45).toFixed(3) + ")");
+      pool.addColorStop(0.6, "rgba(255, 206, 146, " + (pal.lampAlpha * 0.16).toFixed(3) + ")");
+      pool.addColorStop(1.0, "rgba(255, 196, 132, 0)");
+      ctx.fillStyle = pool;
+      ctx.beginPath();
+      ctx.arc(0, 0, 290, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      ctx.restore();
+    }
+  }
+
+  /* ======================== PHOTOGRAPHIC LIMB & HAND RENDERING ======================== */
+  function skinGradFallback(ctx, x1, y1, x2, y2) {
     const g = ctx.createLinearGradient(x1, y1, x2, y2);
     g.addColorStop(0, "#ecb894");
     g.addColorStop(0.52, "#d89c74");
@@ -790,404 +1133,310 @@
     return g;
   }
 
-  function drawLimb(ctx, p1, p2, r1, r2) {
-    const vx = p2.x - p1.x;
-    const vy = p2.y - p1.y;
-    const len = Math.hypot(vx, vy) || 1;
-    const nx = -vy / len;
-    const ny = vx / len;
+  function drawPhotoLimb(ctx, sp, p1, p2, thickness, flipY, ovStart, ovEnd) {
+    const dx = p2.x - p1.x;
+    const dy = p2.y - p1.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const ang = Math.atan2(dy, dx);
 
-    const gx = (p1.x + p2.x) * 0.5;
-    const gy = (p1.y + p2.y) * 0.5;
-    const rm = Math.max(r1, r2) * 1.45;
-    ctx.fillStyle = skinGrad(ctx, gx - rm, gy - rm, gx + rm, gy + rm);
-
-    ctx.beginPath();
-    ctx.moveTo(p1.x + nx * r1, p1.y + ny * r1);
-    ctx.quadraticCurveTo(
-      gx + nx * (r1 * 0.58 + r2 * 0.46),
-      gy + ny * (r1 * 0.58 + r2 * 0.46),
-      p2.x + nx * r2,
-      p2.y + ny * r2
-    );
-    ctx.lineTo(p2.x - nx * r2, p2.y - ny * r2);
-    ctx.quadraticCurveTo(
-      gx - nx * (r1 * 0.58 + r2 * 0.46),
-      gy - ny * (r1 * 0.58 + r2 * 0.46),
-      p1.x - nx * r1,
-      p1.y - ny * r1
-    );
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.beginPath();
-    ctx.arc(p1.x, p1.y, r1, 0, Math.PI * 2);
-    ctx.arc(p2.x, p2.y, r2, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  function computeWorkingShoulders(st) {
-    const bx = 500 + st.leanX;
-    const by = st.leanY;
-    const w = st.weights;
-    const wSum = w.tiptoe + w.stand + w.kneel;
-
-    const poseKeys = ["tiptoe", "stand", "kneel"];
-    let shLx = 0, shLy = 0, shRx = 0, shRy = 0;
-
-    if (wSum > 0.001) {
-      for (const k of poseKeys) {
-        const wt = w[k] / wSum;
-        if (wt <= 0.0001) continue;
-        const sp = SPRITES[k];
-        const x0 = bx - sp.w * 0.5;
-        const y0 = FLOOR_Y - sp.h + by;
-        shLx += wt * (x0 + sp.shL[0] * sp.w);
-        shLy += wt * (y0 + sp.shL[1] * sp.h);
-        shRx += wt * (x0 + sp.shR[0] * sp.w);
-        shRy += wt * (y0 + sp.shR[1] * sp.h);
-      }
-    } else {
-      const sp = SPRITES.stand;
-      const x0 = bx - sp.w * 0.5;
-      const y0 = FLOOR_Y - sp.h + by;
-      shLx = x0 + sp.shL[0] * sp.w;
-      shLy = y0 + sp.shL[1] * sp.h;
-      shRx = x0 + sp.shR[0] * sp.w;
-      shRy = y0 + sp.shR[1] * sp.h;
+    if (!sp || !sp.ready) {
+      // Fallback only before image finishes decoding
+      ctx.save();
+      ctx.strokeStyle = skinGradFallback(ctx, p1.x, p1.y, p2.x, p2.y);
+      ctx.lineWidth = thickness * 0.72;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.stroke();
+      ctx.restore();
+      return;
     }
 
-    const bOff = st.breath * 1.1;
+    const drawLen = len + ovStart + ovEnd;
+    ctx.save();
+    ctx.translate(p1.x, p1.y);
+    ctx.rotate(ang);
+    if (flipY) ctx.scale(1, -1);
+    ctx.drawImage(sp.img, -ovStart, -thickness * 0.5, drawLen, thickness);
+    ctx.restore();
+  }
+
+  function computeWorkingBodyRect(st) {
+    const sp = SPRITES[st.workPose] || SPRITES.stand;
+    const cx = 500 + st.leanX;
+    let w = sp.w;
+    let h = sp.h;
+    let bottomY = FLOOR_Y + st.leanY;
+
+    // Upgrade 4b: Standing ON TOP of the Center wooden stool near 12 o'clock!
+    if (st.onStoolFrac > 0.001) {
+      const stoolScale = 0.80; // natural perspective & ensures head stays inside top of glass (y ~ 62)
+      const seatTopY = STOOL_ACTIVE_Y - 224; // wooden seat top surface (~676)
+      const sW = SPRITES.stand.w * stoolScale;
+      const sH = SPRITES.stand.h * stoolScale;
+      w = lerp(w, sW, st.onStoolFrac);
+      h = lerp(h, sH, st.onStoolFrac);
+      bottomY = lerp(bottomY, seatTopY + 10, st.onStoolFrac);
+    }
+
+    // Apply subtle breathing & GSAP anticipation scaleY
+    h *= st.transitionScaleY;
+    bottomY += st.transitionOffsetY;
+    const breathY = st.breath * 1.8;
+
     return {
-      shL: { x: shLx, y: shLy - bOff },
-      shR: { x: shRx, y: shRy - bOff },
+      sp,
+      x: cx - w * 0.5,
+      y: bottomY - h + breathY,
+      w,
+      h,
+      cx,
+      bottomY,
     };
   }
 
-  function drawShoulderBlend(ctx, sh, isLeft) {
-    const r = 19;
-    const g = ctx.createRadialGradient(sh.x - 4, sh.y - 4, 3, sh.x, sh.y, r);
-    if (isLeft) {
-      g.addColorStop(0, "rgba(232, 176, 138, 0.92)");
-      g.addColorStop(0.6, "rgba(218, 158, 118, 0.55)");
-      g.addColorStop(1, "rgba(218, 158, 118, 0)");
-    } else {
-      g.addColorStop(0, "rgba(214, 152, 112, 0.92)");
-      g.addColorStop(0.6, "rgba(198, 134, 96, 0.55)");
-      g.addColorStop(1, "rgba(198, 134, 96, 0)");
-    }
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(sh.x, sh.y, r, 0, Math.PI * 2);
-    ctx.fill();
+  function computeWorkingShoulders(st) {
+    const r = computeWorkingBodyRect(st);
+    const sp = r.sp;
+    return {
+      shL: { x: r.x + r.w * sp.shL[0], y: r.y + r.h * sp.shL[1] },
+      shR: { x: r.x + r.w * sp.shR[0], y: r.y + r.h * sp.shR[1] },
+    };
   }
 
-  /* Draw the persistent, rock-solid wooden studio stool on the floor (ZERO sway, ZERO rock). */
-  function drawFloorStool(ctx, st) {
-    if (st.stoolFloorAlpha <= 0.004) return;
-    const sp = SPRITES.stool;
-    if (!sp.ready || !sp.img) return;
+  // Grounded contact shadow on the flat floor plane
+  function drawFloorShadow(ctx, cx, y, rx, ry, alpha) {
+    if (alpha <= 0.01) return;
+    ctx.save();
+    const g = ctx.createRadialGradient(cx, y, rx * 0.12, cx, y, rx);
+    g.addColorStop(0.0, "rgba(24, 22, 20, " + (alpha * 0.42).toFixed(3) + ")");
+    g.addColorStop(0.65, "rgba(24, 22, 20, " + (alpha * 0.16).toFixed(3) + ")");
+    g.addColorStop(1.0, "rgba(24, 22, 20, 0)");
+    ctx.fillStyle = g;
+    ctx.save();
+    ctx.translate(cx, y);
+    ctx.scale(1, ry / rx);
+    ctx.beginPath();
+    ctx.arc(0, 0, rx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    ctx.restore();
+  }
 
-    const sx = st.stoolX;
-    const sy = STOOL_FLOOR_Y + st.stoolLiftY;
+  function drawFloorStool(ctx, st) {
+    const sp = SPRITES.stool;
+    if (!sp.ready || st.stoolFloorAlpha <= 0.01) return;
+
+    // Empty stool sits slightly recessed on the flat floor plane; comes forward when she steps onto it!
+    const isStepUp = st.onStoolFrac > 0.01;
+    const scale = isStepUp ? lerp(0.84, 0.86, st.onStoolFrac) : 0.84;
+    const w = sp.w * scale;
+    const h = sp.h * scale;
+    const floorY = isStepUp ? lerp(STOOL_EMPTY_Y, STOOL_ACTIVE_Y, st.onStoolFrac) : STOOL_EMPTY_Y;
+    const x = st.stoolX - w * 0.5;
+    const y = floorY - h + (st.stoolLiftY || 0);
 
     ctx.save();
     ctx.globalAlpha = st.stoolFloorAlpha;
 
-    // Grounded soft studio contact shadow directly under the 4 wooden legs
-    const sg = ctx.createRadialGradient(sx + 8, STOOL_FLOOR_Y - 2, 10, sx + 8, STOOL_FLOOR_Y - 2, 108);
-    sg.addColorStop(0, "rgba(42, 34, 28, 0.22)");
-    sg.addColorStop(0.55, "rgba(42, 34, 28, 0.09)");
-    sg.addColorStop(1, "rgba(42, 34, 28, 0)");
-    ctx.fillStyle = sg;
-    ctx.beginPath();
-    ctx.ellipse(sx + 8, STOOL_FLOOR_Y - 2, 108, 16, 0, 0, Math.PI * 2);
-    ctx.fill();
+    // Grounded soft floor contact shadows under the wooden stool legs
+    const shadowAlpha = st.stoolFloorAlpha * clamp(1 - Math.abs(st.stoolLiftY || 0) / 55, 0.25, 1);
+    drawFloorShadow(ctx, st.stoolX, floorY - 3, w * 0.52, 16, shadowAlpha * 0.85);
 
-    // Rock-solid empty wooden stool (never scales, never sways!)
-    ctx.drawImage(sp.img, sx - sp.w * 0.5, sy - sp.h, sp.w, sp.h);
+    ctx.drawImage(sp.img, x, y, w, h);
     ctx.restore();
   }
 
-  /* Draw seated pose with 100% stationary wooden stool legs + ultra-subtle upper-torso breathing! */
-  function drawSeatedStill(ctx, st, alpha) {
-    if (alpha <= 0.004) return;
-    const sp = SPRITES.sit;
-    if (!sp.ready || !sp.img) return;
-
-    // Anchor sit.webp squarely at stoolX (ZERO horizontal sway!)
-    const x0 = st.stoolX - sp.w * 0.5;
-    const y0 = FLOOR_Y - sp.h;
-    const splitY = y0 + sp.h * 0.54; // right at the wooden seat line
+  function drawSpriteSheetFrame(ctx, sp, frameIdx, cx, bottomY, flipX, liftY, scaleY) {
+    if (!sp.ready) return;
+    const idx = ((frameIdx % sp.frames) + sp.frames) % sp.frames;
+    const w = sp.w;
+    const h = sp.h * (scaleY || 1);
+    const sx = idx * sp.fw;
 
     ctx.save();
-    ctx.globalAlpha = alpha;
-
-    // 1. Lower half (wooden stool + legs + grounded feet): 100% STATIC, ZERO movement!
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(x0 - 10, splitY, sp.w + 20, sp.h * 0.50);
-    ctx.clip();
-    ctx.drawImage(sp.img, x0, y0, sp.w, sp.h);
-    ctx.restore();
-
-    // 2. Upper half (head + shoulders + torso): subtle natural breathing only
-    const breathDy = -st.breath * 1.4;
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(x0 - 10, y0 - 12, sp.w + 20, sp.h * 0.545 + 14);
-    ctx.clip();
-    ctx.drawImage(sp.img, x0, y0 + breathDy, sp.w, sp.h);
-    ctx.restore();
-
+    ctx.translate(cx, bottomY - (liftY || 0));
+    if (flipX) ctx.scale(-1, 1);
+    ctx.drawImage(sp.img, sx, 0, sp.fw, sp.fh, -w * 0.5, -h, w, h);
     ctx.restore();
   }
 
-  /* Draw photographic figure + persistent stool + seamless upper arms onto bodyBuf. */
+  /* Render single active body sprite (ZERO crossfade ghosting) + photographic upper arms + head gaze tracking */
   function drawPhotoBody(ctx, st, leftIK, rightIK) {
-    const bx = 500 + st.leanX;
-    const by = st.leanY;
-    const w = st.weights;
-
-    // 1. Persistent empty wooden stool sits behind her on the studio floor whenever she's not seated/carrying
+    // 1. Always draw persistent empty wooden stool on the flat floor when she isn't sitting in sheetSit
     drawFloorStool(ctx, st);
 
-    // 2. Grounded soft floor shadow under the woman
-    ctx.save();
-    const shadowX = w.sit > 0.5 ? st.stoolX : bx;
-    const shadowW = 92 + w.sit * 36 + w.kneel * 18 + w.carry * 32 + w.walk * 16;
-    const sg = ctx.createRadialGradient(shadowX + 10, FLOOR_Y - 2, 8, shadowX + 10, FLOOR_Y - 2, shadowW);
-    sg.addColorStop(0, "rgba(42, 34, 28, 0.24)");
-    sg.addColorStop(0.55, "rgba(42, 34, 28, 0.10)");
-    sg.addColorStop(1, "rgba(42, 34, 28, 0)");
-    ctx.fillStyle = sg;
-    ctx.beginPath();
-    ctx.ellipse(shadowX + 10, FLOOR_Y - 2, shadowW, 18, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    const cx = 500 + st.leanX;
 
-    // Helper for working sprites (tiptoe / stand / kneel)
-    const drawWorkSprite = (key, alpha, yOff) => {
-      if (alpha <= 0.004) return;
-      const sp = SPRITES[key];
-      if (!sp.ready || !sp.img) return;
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      const breathScaleY = 1 + st.breath * 0.0028;
-      const drawH = sp.h * breathScaleY;
-      const drawW = sp.w * (1 - st.breath * 0.0008);
-      const x0 = bx - drawW * 0.5;
-      const y0 = FLOOR_Y - drawH + yOff;
-      ctx.drawImage(sp.img, x0, y0, drawW, drawH);
-      ctx.restore();
-    };
-
-    // 3. Seated pose (rock-solid stool, zero sway!)
-    drawSeatedStill(ctx, st, w.sit);
-
-    // 4. Walking stride animation (2-frame stride blend + realistic footstep vertical bob + directional flip)
-    if (w.walk > 0.004) {
-      const sp1 = SPRITES.walk1;
-      const sp2 = SPRITES.walk2;
-      if (sp1.ready && sp2.ready) {
-        const stridePhase = (st.walkDist / 145) * Math.PI;
-        const w2 = smoothstep(0.30, 0.70, 0.5 - 0.5 * Math.cos(stridePhase));
-        const w1 = 1 - w2;
-        const bobY = -Math.abs(Math.sin(stridePhase)) * 7.5;
-        const flipX = st.walkDir >= 0 ? -1 : 1; // source sprites walk left (-1)
-
-        const drawWalkFrame = (sp, frameAlpha) => {
-          if (frameAlpha <= 0.004) return;
-          ctx.save();
-          ctx.globalAlpha = w.walk * frameAlpha;
-          ctx.translate(bx, FLOOR_Y + bobY);
-          ctx.scale(flipX, 1);
-          ctx.drawImage(sp.img, -sp.w * 0.5, -sp.h, sp.w, sp.h);
-          ctx.restore();
-        };
-        drawWalkFrame(sp1, w1);
-        drawWalkFrame(sp2, w2);
-      }
+    if (st.activeMode === "sit") {
+      // Video-driven 18-frame sitting loop (0px locked stool legs + natural blinking/breathing/glancing)
+      const frameIdx = Math.floor((((st.contPhase / 4.0) % 1) + 1) % 1 * SPRITES.sheetSit.frames);
+      drawFloorShadow(ctx, st.stoolX, STOOL_ACTIVE_Y + 6, 118, 22, 0.92);
+      drawSpriteSheetFrame(ctx, SPRITES.sheetSit, frameIdx, st.stoolX, STOOL_ACTIVE_Y + 14, false, 0, st.transitionScaleY);
+      return;
     }
 
-    // 5. Carrying the wooden stool across the studio!
-    if (w.carry > 0.004) {
-      const sp = SPRITES.carry;
-      if (sp.ready && sp.img) {
-        const stridePhase = (st.walkDist / 150) * Math.PI;
-        const bobY = -Math.abs(Math.sin(stridePhase)) * 5.5 + st.carryLiftY;
-        const flipX = st.walkDir >= 0 ? -1 : 1;
-        ctx.save();
-        ctx.globalAlpha = w.carry;
-        ctx.translate(bx, FLOOR_Y + bobY);
-        ctx.scale(flipX, 1);
-        ctx.drawImage(sp.img, -sp.w * 0.5, -sp.h, sp.w, sp.h);
-        ctx.restore();
-      }
+    if (st.activeMode === "walk") {
+      const frameIdx = Math.floor((((st.walkDist / 195) % 1) + 1) % 1 * SPRITES.sheetWalk.frames);
+      const flipX = st.walkDir > 0;
+      drawFloorShadow(ctx, cx, FLOOR_Y - 2, 92, 18, 0.78);
+      drawSpriteSheetFrame(ctx, SPRITES.sheetWalk, frameIdx, cx, FLOOR_Y + st.transitionOffsetY, flipX, 0, st.transitionScaleY);
+      return;
     }
 
-    // 6. Working poses (tiptoe / stand / kneel) + seamless IK upper arms
-    if (w.work > 0.004) {
-      drawWorkSprite("stand", w.stand, by);
-      drawWorkSprite("tiptoe", w.tiptoe, by);
-      drawWorkSprite("kneel", w.kneel, by);
+    if (st.activeMode === "carry") {
+      const frameIdx = Math.floor((((st.walkDist / 195) % 1) + 1) % 1 * SPRITES.sheetCarry.frames);
+      const flipX = st.walkDir > 0;
+      drawFloorShadow(ctx, cx, FLOOR_Y - 2, 108, 20, 0.82);
+      drawSpriteSheetFrame(ctx, SPRITES.sheetCarry, frameIdx, cx, FLOOR_Y + st.transitionOffsetY, flipX, st.carryLiftY, st.transitionScaleY);
+      return;
+    }
+
+    // Working posture (stand / tiptoe / kneel / standing on stool)
+    const r = computeWorkingBodyRect(st);
+    const sp = r.sp;
+
+    // Grounded shadow on floor (or on stool seat when standing on stool)
+    if (st.onStoolFrac < 0.5) {
+      drawFloorShadow(ctx, r.cx, r.bottomY - 2, r.w * 0.48, 17, 0.86);
+    }
+
+    // Photographic upper arms behind torso shoulders (Upgrade 1)
+    const armThick = st.onStoolFrac > 0.35 ? 36 : 42;
+    drawPhotoLimb(ctx, SPRITES.armUpper, leftIK.shoulder, leftIK.elbow, armThick, true, 18, 20);
+    drawPhotoLimb(ctx, SPRITES.armUpper, rightIK.shoulder, rightIK.elbow, armThick, false, 18, 20);
+
+    // Draw working body with subtle Head/Gaze Tracking (Upgrade 2b)
+    if (sp.ready) {
+      const natW = sp.img.naturalWidth || sp.img.width;
+      const natH = sp.img.naturalHeight || sp.img.height;
+      const cutFrac = sp.headCut || 0.175;
+      const cutSrcY = Math.round(natH * cutFrac);
+      const cutDstY = r.y + r.h * cutFrac;
+
+      // Body below neck
+      ctx.drawImage(
+        sp.img,
+        0, cutSrcY - 3, natW, natH - cutSrcY + 3,
+        r.x, cutDstY - 3, r.w, r.h - r.h * cutFrac + 3
+      );
+
+      // Head slice above collar — subtly tilts & shifts toward active hand/nib!
+      const neckX = r.x + r.w * 0.5;
+      const neckY = cutDstY;
+      const gx = clamp((st.gazeTarget.x - neckX) / 260, -1, 1);
+      const gy = clamp((st.gazeTarget.y - (neckY - 40)) / 300, -1, 1);
+      const headTilt = gx * 0.085; // +/- ~4.8 degrees
+      const headShiftX = gx * 4.5;
+      const headShiftY = gy * 3.2;
 
       ctx.save();
-      ctx.globalAlpha = w.work;
-      drawLimb(ctx, leftIK.shoulder, leftIK.elbow, 14.5, 11.8);
-      drawShoulderBlend(ctx, leftIK.shoulder, true);
-
-      drawLimb(ctx, rightIK.shoulder, rightIK.elbow, 14.5, 11.8);
-      drawShoulderBlend(ctx, rightIK.shoulder, false);
+      ctx.translate(neckX + headShiftX, neckY + headShiftY);
+      ctx.rotate(headTilt);
+      ctx.drawImage(
+        sp.img,
+        0, 0, natW, cutSrcY + 4,
+        -r.w * 0.5, -r.h * cutFrac, r.w, r.h * cutFrac + 4
+      );
       ctx.restore();
     }
   }
 
-  /* Draw Left Near-Glass Forearm (elbow -> wrist) + Hand + Microfiber Cleaning Rag. */
-  function drawLeftArmAndRag(ctx, ik, press) {
-    drawLimb(ctx, ik.elbow, ik.wrist, 11.8, 9.6);
+  /* ======================== UPGRADE 1: PHOTOGRAPHIC FOREARMS & HANDS ======================== */
+  function drawLeftArmAndRag(ctx, ik, press, onStoolFrac) {
+    const foreThick = onStoolFrac > 0.35 ? 32 : 38;
+    drawPhotoLimb(ctx, SPRITES.armFore, ik.elbow, ik.wrist, foreThick, true, 16, 12);
 
+    const sp = SPRITES.handRag;
     const ang = Math.atan2(ik.wrist.y - ik.elbow.y, ik.wrist.x - ik.elbow.x);
 
-    ctx.save();
-    ctx.translate(ik.wrist.x, ik.wrist.y);
-
-    if (press > 0.25) {
-      const a = (press - 0.25) * 0.16;
-      const cg = ctx.createRadialGradient(0, 0, 6, 0, 0, 48);
-      cg.addColorStop(0, "rgba(20, 30, 45, " + a.toFixed(3) + ")");
-      cg.addColorStop(1, "rgba(20, 30, 45, 0)");
-      ctx.fillStyle = cg;
-      ctx.beginPath();
-      ctx.arc(0, 0, 48, 0, Math.PI * 2);
-      ctx.fill();
+    if (sp.ready) {
+      const h = (onStoolFrac > 0.35 ? 104 : 118) * (0.94 + press * 0.10);
+      const w = h * (sp.w / sp.h);
+      // In hand-rag.webp, wrist is at bottom (wristU, wristV), rag is toward top (ragU, ragV)
+      // Orient so bottom-to-top aligns with forearm direction (ang + PI/2)
+      ctx.save();
+      ctx.translate(ik.wrist.x, ik.wrist.y);
+      ctx.rotate(ang + Math.PI * 0.5 + 0.12);
+      ctx.drawImage(sp.img, -w * sp.wristU, -h * sp.wristV + 10, w, h);
+      ctx.restore();
     }
+  }
 
+  function computeMarkerWristFromNib(nibPt, shR, shakeRot) {
+    // Hand-marker.webp (260x228): nib=(0.0077,0.0482), wrist=(0.587,0.86)
+    const baseDx = 56;
+    const baseDy = 24;
+    const c = Math.cos(shakeRot || 0);
+    const s = Math.sin(shakeRot || 0);
+    return {
+      x: nibPt.x + baseDx * c - baseDy * s,
+      y: nibPt.y + baseDx * s + baseDy * c,
+    };
+  }
+
+  function drawRightArmAndMarker(ctx, ik, nibPt, press, shakeRot, onStoolFrac) {
+    const sp = SPRITES.handMarker;
+    const foreThick = onStoolFrac > 0.35 ? 31 : 36;
+
+    if (sp.ready) {
+      const h = (onStoolFrac > 0.35 ? 84 : 96) * (0.95 + press * 0.08);
+      const w = h * (sp.w / sp.h);
+      const nibLocalX = w * sp.nibU;
+      const nibLocalY = h * sp.nibV;
+      const wxLocal = w * sp.wristU - nibLocalX;
+      const wyLocal = h * sp.wristV - nibLocalY;
+
+      // Orient hand naturally so wrist points smoothly toward elbow
+      const dxE = ik.elbow.x - nibPt.x;
+      const dyE = ik.elbow.y - nibPt.y;
+      const toElbowAng = Math.atan2(dyE, dxE);
+      const refAng = Math.atan2(wyLocal, wxLocal);
+      const rot = clamp(toElbowAng - refAng, -1.35, 0.85) + (shakeRot || 0);
+
+      const c = Math.cos(rot);
+      const s = Math.sin(rot);
+      const wristJoin = {
+        x: nibPt.x + wxLocal * c - wyLocal * s,
+        y: nibPt.y + wxLocal * s + wyLocal * c,
+      };
+
+      drawPhotoLimb(ctx, SPRITES.armFore, ik.elbow, wristJoin, foreThick, false, 20, 14);
+
+      ctx.save();
+      ctx.translate(nibPt.x, nibPt.y);
+      ctx.rotate(rot);
+      ctx.drawImage(sp.img, -nibLocalX, -nibLocalY, w, h);
+      ctx.restore();
+    } else {
+      drawPhotoLimb(ctx, SPRITES.armFore, ik.elbow, ik.wrist, foreThick, false, 20, 14);
+    }
+  }
+
+  /* ======================== UPGRADE 5B: GLASS CONTACT PROXIMITY SHADOWS ======================== */
+  function drawGlassContactShadow(ctx, pt, press, radius) {
+    if (press <= 0.15) return;
+    const strength = clamp((press - 0.15) / 0.85, 0, 1);
+    const r = radius * (0.72 + 0.38 * strength);
     ctx.save();
-    ctx.rotate(ang);
-    ctx.fillStyle = skinGrad(ctx, -18, -16, 20, 16);
+    const g = ctx.createRadialGradient(pt.x, pt.y, r * 0.08, pt.x, pt.y, r);
+    g.addColorStop(0.0, "rgba(16, 20, 28, " + (0.26 * strength).toFixed(3) + ")");
+    g.addColorStop(0.45, "rgba(18, 22, 32, " + (0.12 * strength).toFixed(3) + ")");
+    g.addColorStop(1.0, "rgba(18, 22, 32, 0)");
+    ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.ellipse(-5, 0, 16, 12.5, 0, 0, Math.PI * 2);
+    ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
     ctx.fill();
-    ctx.restore();
-
-    ctx.save();
-    ctx.rotate(ang * 0.35 + 0.25);
-    const sc = 0.88 + press * 0.16;
-    ctx.scale(sc, sc);
-
-    const ragGrad = ctx.createRadialGradient(-8, -10, 4, 4, 4, 44);
-    ragGrad.addColorStop(0, "#f5fafe");
-    ragGrad.addColorStop(0.55, "#b9d7ee");
-    ragGrad.addColorStop(1, "#7ca6ca");
-    ctx.fillStyle = ragGrad;
-
-    ctx.beginPath();
-    ctx.moveTo(-34, -14);
-    ctx.bezierCurveTo(-28, -36, 4, -38, 26, -24);
-    ctx.bezierCurveTo(42, -12, 40, 18, 22, 30);
-    ctx.bezierCurveTo(4, 38, -22, 34, -34, 18);
-    ctx.bezierCurveTo(-42, 6, -40, -6, -34, -14);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.strokeStyle = "rgba(62, 98, 134, 0.34)";
-    ctx.lineWidth = 3;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.moveTo(-22, -8); ctx.quadraticCurveTo(0, 6, 22, -10);
-    ctx.moveTo(-18, 13); ctx.quadraticCurveTo(2, 2, 24, 14);
-    ctx.stroke();
-
-    ctx.fillStyle = "rgba(30, 34, 42, 0.16)";
-    ctx.beginPath();
-    ctx.ellipse(2, 2, 15, 11, 0.3, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = skinGrad(ctx, -20, -34, 14, -14);
-    ctx.beginPath();
-    ctx.ellipse(-10, -24, 8, 4.8, 0.25, 0, Math.PI * 2);
-    ctx.ellipse(6, -25, 7.6, 4.5, -0.1, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.restore();
     ctx.restore();
   }
 
-  /* Draw Right Near-Glass Forearm (elbow -> wrist) + Hand + Thick Black Chisel-Tip Marker. */
-  function drawRightArmAndMarker(ctx, ik, nibPt, press) {
-    drawLimb(ctx, ik.elbow, ik.wrist, 11.8, 9.6);
-
-    const mAng = Math.atan2(nibPt.y - ik.wrist.y, nibPt.x - ik.wrist.x);
-
-    ctx.save();
-    ctx.translate(nibPt.x, nibPt.y);
-
-    if (press > 0.35) {
-      const a = (press - 0.35) * 0.22;
-      ctx.fillStyle = "rgba(15, 18, 24, " + a.toFixed(3) + ")";
-      ctx.beginPath();
-      ctx.arc(0, 0, 14, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    ctx.rotate(mAng);
-
-    ctx.fillStyle = skinGrad(ctx, -64, -18, -22, 20);
-    ctx.beginPath();
-    ctx.ellipse(-40, 4, 18, 13, 0.15, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = "#111318";
-    ctx.beginPath();
-    ctx.moveTo(0, -4.5);
-    ctx.lineTo(0, 4.5);
-    ctx.lineTo(-14, 7.5);
-    ctx.lineTo(-14, -7.5);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = "#22262e";
-    ctx.beginPath();
-    ctx.moveTo(-14, -7.5);
-    ctx.lineTo(-14, 7.5);
-    ctx.lineTo(-32, 10.5);
-    ctx.lineTo(-32, -10.5);
-    ctx.closePath();
-    ctx.fill();
-
-    const barrelGrad = ctx.createLinearGradient(0, -11, 0, 11);
-    barrelGrad.addColorStop(0, "#f5f7fa");
-    barrelGrad.addColorStop(0.5, "#dce1e8");
-    barrelGrad.addColorStop(1, "#9aa3b2");
-    ctx.fillStyle = barrelGrad;
-    ctx.beginPath();
-    ctx.roundRect(-114, -10.5, 82, 21, 4);
-    ctx.fill();
-
-    ctx.fillStyle = "#1c2028";
-    ctx.fillRect(-114, -10.5, 16, 21);
-    ctx.fillStyle = "#d83e36";
-    ctx.fillRect(-72, -10.5, 8, 21);
-
-    ctx.fillStyle = skinGrad(ctx, -60, -20, -20, 12);
-    ctx.beginPath();
-    ctx.ellipse(-36, -9.5, 15, 5.5, 0.14, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(-43, 8.5, 13.5, 6, -0.22, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.restore();
-  }
-
-  /* Draw an organic hand-drawn black dry-erase marker hand stroke. */
+  /* ======================== EXACT EXISTING HAND-DRAWN MARKER HANDS & SMUDGE ======================== */
   function drawMarkerHand(ctx, hand, len, baseWidth) {
-    if (!hand || hand.uEnd <= hand.uStart + 0.004) return;
-    const steps = 42;
+    if (!hand || hand.uEnd <= hand.uStart + 0.005) return;
     const u0 = hand.uStart;
     const u1 = hand.uEnd;
-
+    const steps = Math.max(8, Math.round((u1 - u0) * 32));
     const pts = [];
     for (let i = 0; i <= steps; i++) {
       const u = lerp(u0, u1, i / steps);
@@ -1258,29 +1507,30 @@
     ctx.strokeStyle = "rgba(65, 74, 88, " + (sm.alpha * 0.13).toFixed(3) + ")";
     ctx.lineWidth = 22;
     ctx.beginPath();
-    ctx.moveTo(p0.x + p0.px * 12, p0.y + p0.py * 12);
-    ctx.lineTo(p1.x - p1.px * 10, p1.y - p1.py * 10);
+    ctx.moveTo(p0.x + p0.px * 10, p0.y + p0.py * 10);
+    ctx.lineTo(p1.x - p1.px * 8, p1.y - p1.py * 8);
     ctx.stroke();
     ctx.restore();
   }
 
+  /* ======================== STATIC CACHED TEXTURES (GRAIN & BEZEL) ======================== */
   function buildGrainCanvas(size) {
     const c = document.createElement("canvas");
     c.width = size;
     c.height = size;
-    const ctx = c.getContext("2d");
-    const img = ctx.createImageData(size, size);
+    const g = c.getContext("2d");
+    const img = g.createImageData(size, size);
     const d = img.data;
     let seed = 133791;
     for (let i = 0; i < d.length; i += 4) {
       seed = (seed * 1664525 + 1013904223) >>> 0;
-      const v = 215 + ((seed >>> 24) & 31);
+      const v = (seed >>> 24);
       d[i] = v;
       d[i + 1] = v;
-      d[i + 2] = Math.min(255, v + 3);
-      d[i + 3] = 28 + ((seed >>> 18) & 22);
+      d[i + 2] = v;
+      d[i + 3] = 28;
     }
-    ctx.putImageData(img, 0, 0);
+    g.putImageData(img, 0, 0);
     return c;
   }
 
@@ -1289,84 +1539,73 @@
     c.width = size;
     c.height = size;
     const ctx = c.getContext("2d");
-    const scale = size / 1000;
-    ctx.scale(scale, scale);
+    const s = size / 1000;
+    ctx.scale(s, s);
 
     ctx.save();
     ctx.beginPath();
-    ctx.arc(500, 500, R_GLASS, 0, Math.PI * 2);
-    ctx.clip();
+    ctx.arc(500, 500, R_BEZEL, 0, Math.PI * 2);
+    ctx.arc(500, 500, R_GLASS, 0, Math.PI * 2, true);
+    const bezelGrad = ctx.createLinearGradient(120, 90, 880, 910);
+    bezelGrad.addColorStop(0, "#cfd5df");
+    bezelGrad.addColorStop(0.28, "#8c94a3");
+    bezelGrad.addColorStop(0.55, "#464c58");
+    bezelGrad.addColorStop(0.82, "#788090");
+    bezelGrad.addColorStop(1, "#2a2f3a");
+    ctx.fillStyle = bezelGrad;
+    ctx.fill("evenodd");
 
-    const rim = ctx.createRadialGradient(490, 488, R_GLASS - 26, 500, 500, R_GLASS + 6);
-    rim.addColorStop(0, "rgba(0, 0, 0, 0)");
-    rim.addColorStop(0.76, "rgba(20, 26, 36, 0.06)");
-    rim.addColorStop(1, "rgba(15, 20, 30, 0.34)");
-    ctx.fillStyle = rim;
-    ctx.fillRect(0, 0, 1000, 1000);
-
-    for (let i = 0; i < 60; i++) {
-      const major = i % 5 === 0;
-      const quarter = i % 15 === 0;
-      const rad = (i * 6 - 90) * DEG;
-      const dx = Math.cos(rad), dy = Math.sin(rad);
-      const rOuter = 432;
-      const rInner = quarter ? 390 : major ? 398 : 417;
-      const lw = quarter ? 8.5 : major ? 6.2 : 2.6;
-
-      ctx.strokeStyle = "rgba(15, 18, 26, 0.16)";
-      ctx.lineWidth = lw;
-      ctx.lineCap = "round";
-      ctx.beginPath();
-      ctx.moveTo(500 + dx * rInner + 1.6, 500 + dy * rInner + 2.2);
-      ctx.lineTo(500 + dx * rOuter + 1.6, 500 + dy * rOuter + 2.2);
-      ctx.stroke();
-
-      ctx.strokeStyle = major ? "rgba(22, 26, 34, 0.86)" : "rgba(28, 33, 42, 0.44)";
-      ctx.beginPath();
-      ctx.moveTo(500 + dx * rInner, 500 + dy * rInner);
-      ctx.lineTo(500 + dx * rOuter, 500 + dy * rOuter);
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    const bezGrad = ctx.createLinearGradient(120, 120, 880, 880);
-    bezGrad.addColorStop(0, "#eef1f5");
-    bezGrad.addColorStop(0.28, "#c7cdd6");
-    bezGrad.addColorStop(0.55, "#8b93a0");
-    bezGrad.addColorStop(0.82, "#59616e");
-    bezGrad.addColorStop(1, "#373d47");
-
-    ctx.strokeStyle = bezGrad;
-    ctx.lineWidth = R_BEZEL - R_GLASS;
-    ctx.beginPath();
-    ctx.arc(500, 500, (R_BEZEL + R_GLASS) * 0.5, 0, Math.PI * 2);
-    ctx.stroke();
-
-    const outerChamfer = ctx.createLinearGradient(140, 140, 860, 860);
-    outerChamfer.addColorStop(0, "rgba(255, 255, 255, 0.72)");
-    outerChamfer.addColorStop(0.45, "rgba(255, 255, 255, 0.12)");
-    outerChamfer.addColorStop(1, "rgba(0, 0, 0, 0.52)");
-    ctx.strokeStyle = outerChamfer;
-    ctx.lineWidth = 3;
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.34)";
+    ctx.lineWidth = 2.5;
     ctx.beginPath();
     ctx.arc(500, 500, R_BEZEL - 1.5, 0, Math.PI * 2);
     ctx.stroke();
 
-    const innerChamfer = ctx.createLinearGradient(160, 160, 840, 840);
-    innerChamfer.addColorStop(0, "rgba(18, 22, 30, 0.56)");
-    innerChamfer.addColorStop(0.5, "rgba(18, 22, 30, 0.16)");
-    innerChamfer.addColorStop(1, "rgba(255, 255, 255, 0.55)");
-    ctx.strokeStyle = innerChamfer;
-    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = "rgba(18, 22, 30, 0.55)";
+    ctx.lineWidth = 4;
     ctx.beginPath();
-    ctx.arc(500, 500, R_GLASS + 1.5, 0, Math.PI * 2);
+    ctx.arc(500, 500, R_GLASS + 1, 0, Math.PI * 2);
     ctx.stroke();
 
+    const innerRim = ctx.createRadialGradient(500, 500, R_GLASS - 26, 500, 500, R_GLASS);
+    innerRim.addColorStop(0, "rgba(18, 22, 30, 0)");
+    innerRim.addColorStop(0.75, "rgba(18, 22, 30, 0.14)");
+    innerRim.addColorStop(1, "rgba(18, 22, 30, 0.36)");
+    ctx.fillStyle = innerRim;
+    ctx.beginPath();
+    ctx.arc(500, 500, R_GLASS, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crisp etched hour/minute markers on outer glass surface
+    for (let i = 0; i < 60; i++) {
+      const a = (i * 6 - 90) * DEG;
+      const isMajor = i % 5 === 0;
+      const isCard = i % 15 === 0;
+      const r1 = R_GLASS - 14;
+      const r2 = isCard ? R_GLASS - 54 : isMajor ? R_GLASS - 42 : R_GLASS - 28;
+      const w = isCard ? 5.2 : isMajor ? 3.4 : 1.7;
+
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.38)";
+      ctx.lineWidth = w;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(500 + Math.cos(a) * r1 + 1, 500 + Math.sin(a) * r1 + 1);
+      ctx.lineTo(500 + Math.cos(a) * r2 + 1, 500 + Math.sin(a) * r2 + 1);
+      ctx.stroke();
+
+      ctx.strokeStyle = isMajor ? "rgba(28, 33, 42, 0.84)" : "rgba(42, 48, 58, 0.56)";
+      ctx.lineWidth = w;
+      ctx.beginPath();
+      ctx.moveTo(500 + Math.cos(a) * r1, 500 + Math.sin(a) * r1);
+      ctx.lineTo(500 + Math.cos(a) * r2, 500 + Math.sin(a) * r2);
+      ctx.stroke();
+    }
+
+    ctx.restore();
     return c;
   }
 
-  /* ======================== FACE DEFINITION ======================== */
-
+  /* ======================== FACE EXPORT ======================== */
   const frostedMarker = {
     id: "frosted-marker",
     name: "Real Time Glass",
@@ -1426,59 +1665,67 @@
       const nctx = this.nearBuf.getContext("2d");
 
       const st = computeSceneState(t);
+      const pal = getStudioPalette(st.dayHour);
 
       const { shL, shR } = computeWorkingShoulders(st);
-      const gripOffset = { x: 24, y: 34 };
-      const rightWristTgt = {
-        x: st.rightTarget.x + gripOffset.x,
-        y: st.rightTarget.y + gripOffset.y,
-      };
+      const rightWristTgt = computeMarkerWristFromNib(st.rightTarget, shR, st.markerShakeRot);
 
-      const L1 = 134, L2 = 130;
+      const L1 = st.onStoolFrac > 0.35 ? 114 : 132;
+      const L2 = st.onStoolFrac > 0.35 ? 110 : 128;
       const leftIK = solveIK(shL, st.leftTarget, L1, L2, -1);
       const rightIK = solveIK(shR, rightWristTgt, L1, L2, 1);
 
       ctx.clearRect(0, 0, size, size);
 
-      // ---- LAYER 1: Studio Background behind glass (clipped to glass circle) ----
+      // ---- LAYER 1: Enclosed Cylindrical Studio Room & Flat Floor (clipped to glass circle) ----
       ctx.save();
       ctx.scale(scale, scale);
       ctx.beginPath();
       ctx.arc(500, 500, R_GLASS, 0, Math.PI * 2);
       ctx.clip();
 
-      const bgGrad = ctx.createRadialGradient(260, 220, 40, 520, 520, 560);
-      bgGrad.addColorStop(0, "#f7f4ec");
-      bgGrad.addColorStop(0.52, "#e8e3d8");
-      bgGrad.addColorStop(1, "#c8c1b6");
-      ctx.fillStyle = bgGrad;
-      ctx.fillRect(0, 0, 1000, 1000);
+      drawStudioRoom(ctx, pal);
 
-      const winGrad = ctx.createLinearGradient(80, 60, 680, 680);
-      winGrad.addColorStop(0, "rgba(255, 252, 244, 0.42)");
-      winGrad.addColorStop(0.5, "rgba(255, 252, 244, 0.0)");
-      winGrad.addColorStop(1, "rgba(40, 45, 58, 0.10)");
-      ctx.fillStyle = winGrad;
-      ctx.fillRect(0, 0, 1000, 1000);
-
-      // ---- LAYER 2: Persistent Stool + Realistic Photographic Woman behind frosted glass ----
+      // ---- LAYER 2: Persistent Stool + Single Photographic Woman (video sheets / working body) ----
       bctx.clearRect(0, 0, size, size);
       bctx.save();
       bctx.scale(scale, scale);
       drawPhotoBody(bctx, st, leftIK, rightIK);
       bctx.restore();
 
+      // Apply subtle time-of-day studio lighting tint onto her body
+      if (pal.bodyTintA > 0.005) {
+        bctx.save();
+        bctx.globalCompositeOperation = "source-atop";
+        bctx.fillStyle = rgbStr(pal.bodyTint, pal.bodyTintA);
+        bctx.fillRect(0, 0, size, size);
+        bctx.restore();
+      }
+
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.filter = "blur(" + (3.4 * scale).toFixed(1) + "px)";
+      const bodyBlur = (3.3 + st.transitionBlur) * scale;
+      ctx.filter = "blur(" + bodyBlur.toFixed(1) + "px)";
       ctx.drawImage(this.bodyBuf, 0, 0);
       ctx.restore();
 
-      // ---- LAYER 3: Reaching Forearms, Hands, Rag & Marker (depth-dependent frost clarity!) ----
-      if (st.weights.work > 0.01) {
+      // ---- LAYER 3: Photographic Forearms, Hands, Rag & Marker + Glass Contact Proximity Shadows ----
+      if (st.activeMode === "work") {
+        // Glass contact ambient-occlusion proximity shadows directly behind the frosted glass
+        drawGlassContactShadow(ctx, st.leftTarget, st.leftPress, 64);
+        drawGlassContactShadow(ctx, st.rightTarget, st.rightPress, 54);
+
         const arms = [
-          { side: -1, press: st.leftPress, draw: (c) => drawLeftArmAndRag(c, leftIK, st.leftPress) },
-          { side: 1, press: st.rightPress, draw: (c) => drawRightArmAndMarker(c, rightIK, st.rightTarget, st.rightPress) },
+          {
+            side: -1,
+            press: st.leftPress,
+            draw: (c) => drawLeftArmAndRag(c, leftIK, st.leftPress, st.onStoolFrac),
+          },
+          {
+            side: 1,
+            press: st.rightPress,
+            draw: (c) => drawRightArmAndMarker(c, rightIK, st.rightTarget, st.rightPress, st.markerShakeRot, st.onStoolFrac),
+          },
         ].sort((a, b) => a.press - b.press);
 
         for (const arm of arms) {
@@ -1488,10 +1735,17 @@
           arm.draw(nctx);
           nctx.restore();
 
-          const blurPx = lerp(3.2, 0.9, arm.press) * scale;
+          if (pal.bodyTintA > 0.005) {
+            nctx.save();
+            nctx.globalCompositeOperation = "source-atop";
+            nctx.fillStyle = rgbStr(pal.bodyTint, pal.bodyTintA * 0.72);
+            nctx.fillRect(0, 0, size, size);
+            nctx.restore();
+          }
+
+          const blurPx = lerp(3.1, 0.35, clamp(arm.press, 0, 1)) * scale;
           ctx.save();
           ctx.setTransform(1, 0, 0, 1, 0, 0);
-          ctx.globalAlpha = st.weights.work;
           ctx.filter = "blur(" + blurPx.toFixed(1) + "px)";
           ctx.drawImage(this.nearBuf, 0, 0);
           ctx.restore();
@@ -1499,20 +1753,21 @@
       }
 
       // ---- LAYER 4: Frosted Glass Surface (translucent milky veil + acid-etched grain + sheen) ----
-      ctx.fillStyle = "rgba(246, 248, 252, 0.16)";
+      const veilAlpha = pal.lampAlpha > 0.15 ? 0.09 : 0.15;
+      ctx.fillStyle = "rgba(246, 248, 252, " + veilAlpha.toFixed(2) + ")";
       ctx.fillRect(0, 0, 1000, 1000);
 
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.globalAlpha = 0.24;
+      ctx.globalAlpha = 0.23;
       ctx.drawImage(this.grainBuf, 0, 0);
       ctx.restore();
 
       const sheen = ctx.createLinearGradient(120, 80, 760, 720);
-      sheen.addColorStop(0, "rgba(255, 255, 255, 0.22)");
-      sheen.addColorStop(0.28, "rgba(255, 255, 255, 0.07)");
+      sheen.addColorStop(0, "rgba(255, 255, 255, " + (pal.lampAlpha > 0.15 ? "0.10" : "0.22") + ")");
+      sheen.addColorStop(0.28, "rgba(255, 255, 255, 0.06)");
       sheen.addColorStop(0.55, "rgba(255, 255, 255, 0.0)");
-      sheen.addColorStop(1, "rgba(18, 24, 38, 0.05)");
+      sheen.addColorStop(1, "rgba(18, 24, 38, 0.06)");
       ctx.fillStyle = sheen;
       ctx.fillRect(0, 0, 1000, 1000);
 
