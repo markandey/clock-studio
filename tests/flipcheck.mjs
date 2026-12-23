@@ -2,7 +2,7 @@ import puppeteer from 'puppeteer-core';
 const browser = await puppeteer.launch({executablePath:'/usr/bin/google-chrome', headless:'new', args:['--no-sandbox']});
 const page = await browser.newPage();
 await page.setViewport({width:1440,height:900});
-await page.goto('http://localhost:8765/clock-studio/?nocache=' + Date.now(), {waitUntil:'networkidle0'});
+await page.goto((process.argv[2] || 'http://localhost:8765/clock-studio/') + '?nocache=' + Date.now(), {waitUntil:'networkidle0'});
 const read = () => page.evaluate(()=>[...document.querySelectorAll('.flip-digit')].map(d=>{const t=d.querySelector('.fd-half.top span').textContent, b=d.querySelector('.fd-half.bottom span').textContent; return t===b?t:t+'/'+b;}).join(''));
 await page.evaluate(()=>{const C=window.ClockStudio; C.showFace(3); C.setFmt('both'); C.setTestHMS(22,10,30); C.state.playing=false;});
 await new Promise(r=>setTimeout(r,1200));

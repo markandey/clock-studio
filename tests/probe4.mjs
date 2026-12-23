@@ -1,0 +1,10 @@
+import puppeteer from 'puppeteer-core';
+const browser = await puppeteer.launch({executablePath:'/usr/bin/google-chrome', headless:'new', args:['--no-sandbox']});
+const page = await browser.newPage();
+await page.setViewport({width:1440,height:900});
+await page.goto('https://markandey.github.io/clock-studio/?n='+Date.now(), {waitUntil:'networkidle0'});
+await page.evaluate(()=>{const C=window.ClockStudio; C.showFace(3); C.setFmt('both'); C.setTestHMS(22,10,30); C.state.playing=false;});
+await new Promise(r=>setTimeout(r,1500));
+console.log(await page.evaluate(()=>[...document.querySelectorAll('.flip-digit')].map(d=>[...d.children].map(h=>h.className+':'+h.textContent+'@'+getComputedStyle(h).transform).join(' | ') + ' flipping=' + d.classList.contains('flipping')).join('\n')));
+await page.screenshot({path:'/tmp/flipA.png', clip:{x:0,y:250,width:1440,height:400}});
+await browser.close();

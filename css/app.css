@@ -286,7 +286,8 @@ body[data-zen="1"] .test-badge { top: calc(var(--sat) + 10px); }
   position: absolute; left: 0; right: 0; height: 50%; overflow: hidden; background: linear-gradient(#2b2c31, #232428);
   backface-visibility: hidden; -webkit-backface-visibility: hidden; z-index: 3;
 }
-.fd-flap.top { transform-origin: 50% 100%; }
+.fd-flap.top { transform-origin: 50% 100%; visibility: hidden; }
+.flip-digit.flipping .fd-flap.top { visibility: visible; }
 .fd-flap.bottom { transform-origin: 50% 0%; transform: rotateX(90deg); background: linear-gradient(#1e1f23, #26272b); }
 .flip-digit.flipping .fd-flap.top { animation: flapTop var(--flipdur, .28s) ease-in forwards; }
 .flip-digit.flipping .fd-flap.bottom { animation: flapBottom var(--flipdur, .28s) ease-out var(--flipdur, .28s) forwards; }
