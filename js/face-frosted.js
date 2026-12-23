@@ -110,6 +110,77 @@
       wristU: 0.587, wristV: 0.86,
       img: null, ready: false,
     },
+    // 10 distinct photographic yoga poses for between-minute relaxation
+    yoga01: {
+      src: "./assets/frosted/yoga-01.webp",
+      name: "Tree Pose",
+      w: 283.3, h: 825.0,
+      shRx: 78, shRy: 16, shAlpha: 0.80, floorOffY: 0, flipRight: false,
+      img: null, ready: false,
+    },
+    yoga02: {
+      src: "./assets/frosted/yoga-02.webp",
+      name: "Warrior II",
+      w: 640.0, h: 560.0,
+      shRx: 215, shRy: 20, shAlpha: 0.78, floorOffY: 0, flipRight: false,
+      img: null, ready: false,
+    },
+    yoga03: {
+      src: "./assets/frosted/yoga-03.webp",
+      name: "Triangle Pose",
+      w: 482.9, h: 740.0,
+      shRx: 185, shRy: 19, shAlpha: 0.78, floorOffY: 0, flipRight: false,
+      img: null, ready: false,
+    },
+    yoga04: {
+      src: "./assets/frosted/yoga-04.webp",
+      name: "Dancer's Pose",
+      w: 587.7, h: 770.0,
+      shRx: 82, shRy: 16, shAlpha: 0.78, floorOffY: 0, flipRight: false,
+      img: null, ready: false,
+    },
+    yoga05: {
+      src: "./assets/frosted/yoga-05.webp",
+      name: "Overhead Mountain Stretch",
+      w: 164.7, h: 840.0,
+      shRx: 72, shRy: 15, shAlpha: 0.82, floorOffY: 0, flipRight: false,
+      img: null, ready: false,
+    },
+    yoga06: {
+      src: "./assets/frosted/yoga-06.webp",
+      name: "Crescent Lunge",
+      w: 430.3, h: 735.0,
+      shRx: 155, shRy: 18, shAlpha: 0.80, floorOffY: 0, flipRight: false,
+      img: null, ready: false,
+    },
+    yoga07: {
+      src: "./assets/frosted/yoga-07.webp",
+      name: "Lotus Meditation",
+      w: 381.2, h: 445.0,
+      shRx: 155, shRy: 22, shAlpha: 0.88, floorOffY: 2, flipRight: false,
+      img: null, ready: false,
+    },
+    yoga08: {
+      src: "./assets/frosted/yoga-08.webp",
+      name: "Seated Side Bend",
+      w: 545.6, h: 420.0,
+      shRx: 205, shRy: 22, shAlpha: 0.86, floorOffY: 2, flipRight: true,
+      img: null, ready: false,
+    },
+    yoga09: {
+      src: "./assets/frosted/yoga-09.webp",
+      name: "Chair Pose",
+      w: 436.2, h: 695.0,
+      shRx: 96, shRy: 17, shAlpha: 0.82, floorOffY: 0, flipRight: true,
+      img: null, ready: false,
+    },
+    yoga10: {
+      src: "./assets/frosted/yoga-10.webp",
+      name: "Side Plank",
+      w: 529.2, h: 525.0,
+      shRx: 205, shRy: 20, shAlpha: 0.82, floorOffY: 2, flipRight: true,
+      img: null, ready: false,
+    },
   };
 
   function preloadSprites() {
@@ -133,12 +204,20 @@
     return (x ^ (x >>> 16)) >>> 0;
   }
 
+  const YOGA_KEYS = [
+    "yoga01", "yoga02", "yoga03", "yoga04", "yoga05",
+    "yoga06", "yoga07", "yoga08", "yoga09", "yoga10",
+  ];
+  // Alternating standing / floor / athletic sequence so all 10 poses appear regularly across the hour
+  const YOGA_ORDER = [0, 6, 1, 7, 2, 8, 3, 9, 4, 5];
+
   const DAY_SCHEDULE = new Array(1440);
   (function buildDaySchedule() {
     let curSlot = 1; // start day with stool at Center (500)
+    let yogaSeq = 0;
     for (let k = 0; k < 1440; k++) {
       const rMode = (hash32(k * 17 + 31) % 1000) / 1000;
-      const mode = rMode < 0.45 ? "sit" : rMode < 0.80 ? "walk" : "move";
+      const mode = rMode < 0.30 ? "yoga" : rMode < 0.60 ? "sit" : rMode < 0.85 ? "walk" : "move";
       const startSlot = curSlot;
       let endSlot = curSlot;
       if (mode === "move") {
@@ -154,6 +233,25 @@
       // ~35% of minutes perform a quick 2-flick marker shake right before drawing
       const shakeMarker = (hash32(k * 73 + 19) % 100) < 35;
 
+      // Pick next yoga pose & open floor spot away from the persistent wooden stool
+      const yogaKey = YOGA_KEYS[YOGA_ORDER[yogaSeq % YOGA_ORDER.length]];
+      if (mode === "yoga") yogaSeq++;
+      const spY = SPRITES[yogaKey];
+      const stoolPos = STOOL_SLOTS[startSlot];
+      let rawYogaX;
+      if (stoolPos < 450) {
+        rawYogaX = 590; // stool on Left -> yoga on Center-Right
+      } else if (stoolPos > 550) {
+        rawYogaX = 410; // stool on Right -> yoga on Center-Left
+      } else {
+        rawYogaX = dirSign > 0 ? 660 : 340; // stool at Center -> yoga on Left or Right
+      }
+      // Keep entire yoga pose cleanly inside the circular glass bezel
+      const halfW = spY.w * 0.5;
+      const minX = Math.max(220, 88 + halfW);
+      const maxX = Math.min(780, 912 - halfW);
+      const yogaX = clamp(rawYogaX, minX, maxX);
+
       DAY_SCHEDULE[k] = {
         mode,
         startSlot,
@@ -162,6 +260,8 @@
         stoolXEnd: STOOL_SLOTS[endSlot],
         walkWaypoints: [wp1, wp2, wp3],
         shakeMarker,
+        yogaKey,
+        yogaX,
       };
     }
   })();
@@ -557,6 +657,8 @@
 
     // Single-body active pose ("sit" | "walk" | "carry" | "work") — ZERO crossfade ghosting!
     let activeMode = "work";
+    let yogaKey = plan.yogaKey || "yoga01";
+    let yogaFlip = false;
     let transitionBlur = 0;
     let transitionScaleY = 1.0;
     let transitionOffsetY = 0;
@@ -601,7 +703,62 @@
         };
       }
 
-      if (plan.mode === "sit") {
+      if (plan.mode === "yoga") {
+        stoolX = plan.stoolXStart;
+        stoolFloorAlpha = 1.0;
+        const yogaX = plan.yogaX;
+        yogaKey = plan.yogaKey;
+        const spY = SPRITES[yogaKey] || SPRITES.yoga01;
+        yogaFlip = !!(spY.flipRight && yogaX > 515);
+
+        const stepBackEnd = 3.5;
+        const walkToEnd = 7.5;
+        const enterYogaEnd = 8.05;
+        const exitYogaStart = 39.95;
+        const exitYogaEnd = 40.5;
+
+        if (sec < stepBackEnd) {
+          activeMode = sec < 2.95 ? "work" : applySwapTransition(2.95, stepBackEnd, sec, "work", "walk");
+          const p = smoothstep(0, stepBackEnd, sec);
+          leanX = startDrawLean.lx;
+          leanY = lerp(startDrawLean.ly, 0, p);
+          workZoneY = lerp(curMinZonePt.y, 460, p);
+          rightTarget = lerpPt(curMinTip, idleRightAt(leanX, leanY, workZoneY, false), easeInOut(p));
+          rightPress = (1 - smoothstep(0, 0.8, sec)) * 0.55;
+          leftTarget = idleLeftAt(leanX, leanY, workZoneY, false);
+          walkDir = yogaX >= startX ? 1 : -1;
+        } else if (sec < walkToEnd) {
+          activeMode = "walk";
+          const p = clamp((sec - stepBackEnd) / (walkToEnd - stepBackEnd), 0, 1);
+          const ep = easeInOut(p);
+          const curX = lerp(startX, yogaX, ep);
+          leanX = curX - 500;
+          walkDir = yogaX >= startX ? 1 : -1;
+          walkDist = Math.abs(curX - startX);
+        } else if (sec < enterYogaEnd) {
+          activeMode = applySwapTransition(walkToEnd, enterYogaEnd, sec, "walk", "yoga");
+          leanX = yogaX - 500;
+          walkDir = yogaX >= startX ? 1 : -1;
+          walkDist = Math.abs(yogaX - startX);
+        } else if (sec < exitYogaStart) {
+          activeMode = "yoga";
+          leanX = yogaX - 500;
+        } else if (sec < exitYogaEnd) {
+          activeMode = applySwapTransition(exitYogaStart, exitYogaEnd, sec, "yoga", "walk");
+          leanX = yogaX - 500;
+          walkDir = (500 - yogaX) >= 0 ? 1 : -1;
+        } else {
+          activeMode = "walk";
+          const preTgt = idealLeanFor(curMinTip.x, curMinTip.y, -1);
+          const destX = canStepOnStool ? 500 : 500 + preTgt.lx;
+          const p = clamp((sec - exitYogaEnd) / (44.0 - exitYogaEnd), 0, 1);
+          const ep = easeInOut(p);
+          const curX = lerp(yogaX, destX, ep);
+          leanX = curX - 500;
+          walkDir = destX >= yogaX ? 1 : -1;
+          walkDist = Math.abs(curX - yogaX);
+        }
+      } else if (plan.mode === "sit") {
         stoolX = plan.stoolXStart;
         const walkStart = 1.6;
         const walkDur = clamp(Math.abs(stoolX - startX) / 88, 1.2, 4.4);
@@ -1021,7 +1178,7 @@
     return {
       dayHour,
       leanX, leanY, breath, contPhase,
-      activeMode, workPose, onStoolFrac,
+      activeMode, workPose, onStoolFrac, yogaKey, yogaFlip,
       transitionBlur, transitionScaleY, transitionOffsetY,
       walkDir, walkDist, carryLiftY,
       stoolX, stoolFloorAlpha, stoolLiftY,
@@ -1290,6 +1447,24 @@
       const flipX = st.walkDir > 0;
       drawFloorShadow(ctx, cx, FLOOR_Y - 2, 108, 20, 0.82);
       drawSpriteSheetFrame(ctx, SPRITES.sheetCarry, frameIdx, cx, FLOOR_Y + st.transitionOffsetY, flipX, st.carryLiftY, st.transitionScaleY);
+      return;
+    }
+
+    if (st.activeMode === "yoga") {
+      const spY = SPRITES[st.yogaKey] || SPRITES.yoga01;
+      const bottomY = FLOOR_Y + (spY.floorOffY || 0) + st.transitionOffsetY;
+      drawFloorShadow(ctx, cx, bottomY - 2, spY.shRx || 110, spY.shRy || 18, spY.shAlpha || 0.82);
+      if (spY.ready) {
+        // Ultra-subtle ~0.3% calm yoga breathing anchored squarely at the floor
+        const breathScaleY = 1 + st.breath * 0.003;
+        const w = spY.w;
+        const h = spY.h * st.transitionScaleY * breathScaleY;
+        ctx.save();
+        ctx.translate(cx, bottomY);
+        if (st.yogaFlip) ctx.scale(-1, 1);
+        ctx.drawImage(spY.img, -w * 0.5, -h, w, h);
+        ctx.restore();
+      }
       return;
     }
 
