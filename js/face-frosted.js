@@ -1617,6 +1617,78 @@
     ctx.restore();
   }
 
+  /* Frosted-glass diffusion for the working arms/hands (near layer).
+     nearBlur: diffusion at the glass contact (hand/rag/marker) — clearly frosted, just a
+     touch crisper than the body because the hand is closest to the pane.
+     farBlur: diffusion far from the contact (elbow/upper arm), matching the torso blur. */
+  function compositeFrostedArm(ctx, nearBuf, softBuf, deepBuf, size, scale, press, contact, transitionBlur) {
+    const nearBlur = lerp(3.2, 2.35, press) * scale;
+    const farBlur = (3.3 + (transitionBlur || 0)) * scale;
+    const sctx = softBuf.getContext("2d");
+    const dctx = deepBuf.getContext("2d");
+
+    sctx.setTransform(1, 0, 0, 1, 0, 0);
+    sctx.globalCompositeOperation = "source-over";
+    sctx.clearRect(0, 0, size, size);
+    sctx.filter = "blur(" + nearBlur.toFixed(2) + "px)";
+    sctx.drawImage(nearBuf, 0, 0);
+    sctx.filter = "none";
+
+    if (farBlur > nearBlur + 0.05) {
+      dctx.setTransform(1, 0, 0, 1, 0, 0);
+      dctx.globalCompositeOperation = "source-over";
+      dctx.clearRect(0, 0, size, size);
+      dctx.filter = "blur(" + farBlur.toFixed(2) + "px)";
+      dctx.drawImage(nearBuf, 0, 0);
+      dctx.filter = "none";
+
+      // depth weight: 0 around the contact point (hand), rising to 1 toward elbow/shoulder
+      const cx = contact.x * scale, cy = contact.y * scale;
+      const r0 = 58 * scale, r1 = 185 * scale;
+      const gFar = dctx.createRadialGradient(cx, cy, r0, cx, cy, r1);
+      gFar.addColorStop(0, "rgba(0,0,0,0)");
+      gFar.addColorStop(0.5, "rgba(0,0,0,0.5)");
+      gFar.addColorStop(1, "rgba(0,0,0,1)");
+      dctx.globalCompositeOperation = "destination-in";
+      dctx.fillStyle = gFar;
+      dctx.fillRect(0, 0, size, size);
+      dctx.globalCompositeOperation = "source-over";
+
+      const gNear = sctx.createRadialGradient(cx, cy, r0, cx, cy, r1);
+      gNear.addColorStop(0, "rgba(0,0,0,0)");
+      gNear.addColorStop(0.5, "rgba(0,0,0,0.5)");
+      gNear.addColorStop(1, "rgba(0,0,0,1)");
+      sctx.globalCompositeOperation = "destination-out";
+      sctx.fillStyle = gNear;
+      sctx.fillRect(0, 0, size, size);
+      sctx.globalCompositeOperation = "source-over";
+    }
+
+    // Milky frosted-glass light scatter on the arm pixels only: slightly lifts and pales
+    // skin tones, like light diffusing through the etched pane.
+    const milk = "rgba(244, 246, 250, " + lerp(0.12, 0.08, press).toFixed(3) + ")";
+    sctx.globalCompositeOperation = "source-atop";
+    sctx.fillStyle = milk;
+    sctx.fillRect(0, 0, size, size);
+    sctx.globalCompositeOperation = "source-over";
+
+    if (farBlur > nearBlur + 0.05) {
+      dctx.globalCompositeOperation = "source-atop";
+      dctx.fillStyle = milk;
+      dctx.fillRect(0, 0, size, size);
+      dctx.globalCompositeOperation = "source-over";
+      // merge on the transparent buffer: (1-t) + t recovers the original coverage
+      sctx.globalCompositeOperation = "lighter";
+      sctx.drawImage(deepBuf, 0, 0);
+      sctx.globalCompositeOperation = "source-over";
+    }
+
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(softBuf, 0, 0);
+    ctx.restore();
+  }
+
   /* ======================== UPGRADE 5B: GLASS CONTACT PROXIMITY SHADOWS ======================== */
   function drawGlassContactShadow(ctx, pt, press, radius) {
     if (press <= 0.15) return;
@@ -1829,6 +1901,8 @@
       this.ctx = c.getContext("2d");
       this.bodyBuf = document.createElement("canvas");
       this.nearBuf = document.createElement("canvas");
+      this.softBuf = document.createElement("canvas");
+      this.deepBuf = document.createElement("canvas");
       this.grainBuf = null;
       this.bezelBuf = null;
       this.size = 0;
@@ -1853,6 +1927,10 @@
       this.bodyBuf.height = phys;
       this.nearBuf.width = phys;
       this.nearBuf.height = phys;
+      this.softBuf.width = phys;
+      this.softBuf.height = phys;
+      this.deepBuf.width = phys;
+      this.deepBuf.height = phys;
       this.grainBuf = buildGrainCanvas(phys);
       this.bezelBuf = buildBezelCanvas(phys);
     },
@@ -1946,12 +2024,13 @@
             nctx.restore();
           }
 
-          const blurPx = lerp(3.1, 0.35, clamp(arm.press, 0, 1)) * scale;
-          ctx.save();
-          ctx.setTransform(1, 0, 0, 1, 0, 0);
-          ctx.filter = "blur(" + blurPx.toFixed(1) + "px)";
-          ctx.drawImage(this.nearBuf, 0, 0);
-          ctx.restore();
+          // Frosted-glass depth diffusion: even a hand pressed right against the inner glass
+          // stays visibly softened (never a sharp cut-out); the blur deepens smoothly with
+          // distance from the glass contact point, wrist -> elbow -> shoulder, up to the
+          // same diffusion as her torso.
+          const press = clamp(arm.press, 0, 1);
+          const contact = arm.side < 0 ? st.leftTarget : st.rightTarget;
+          compositeFrostedArm(ctx, this.nearBuf, this.softBuf, this.deepBuf, size, scale, press, contact, st.transitionBlur);
         }
       }
 
