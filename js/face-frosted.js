@@ -509,7 +509,7 @@
     let smudge = null;
     let smudge2 = null;
 
-    const breath = Math.sin(contPhase * 1.45);
+    const breath = Math.sin(contPhase * 1.3); // calm ~4.8s cycle
 
     // Upgrade 4b: Stool step-up when minute hand is near 12 o'clock AND stool is at Center (500)
     const near12 = (m >= 56 || m <= 3) || (mNext >= 56 || mNext <= 3);
@@ -1183,7 +1183,7 @@
     // Apply subtle breathing & GSAP anticipation scaleY
     h *= st.transitionScaleY;
     bottomY += st.transitionOffsetY;
-    const breathY = st.breath * 1.8;
+    const breathY = st.breath * 0.5; // very subtle idle breathing
 
     return {
       sp,
@@ -1271,7 +1271,7 @@
 
     if (st.activeMode === "sit") {
       // Video-driven 18-frame sitting loop (0px locked stool legs + natural blinking/breathing/glancing)
-      const frameIdx = Math.floor((((st.contPhase / 4.0) % 1) + 1) % 1 * SPRITES.sheetSit.frames);
+      const frameIdx = Math.floor((((st.contPhase / 6.0) % 1) + 1) % 1 * SPRITES.sheetSit.frames);
       drawFloorShadow(ctx, st.stoolX, STOOL_ACTIVE_Y + 6, 118, 22, 0.92);
       drawSpriteSheetFrame(ctx, SPRITES.sheetSit, frameIdx, st.stoolX, STOOL_ACTIVE_Y + 14, false, 0, st.transitionScaleY);
       return;
@@ -1305,7 +1305,7 @@
     // Photographic upper arms behind torso shoulders (Upgrade 1)
     const armThick = st.onStoolFrac > 0.35 ? 36 : 42;
     drawPhotoLimb(ctx, SPRITES.armUpper, leftIK.shoulder, leftIK.elbow, armThick, true, 18, 20);
-    drawPhotoLimb(ctx, SPRITES.armUpper, rightIK.shoulder, rightIK.elbow, armThick, false, 18, 20);
+    drawPhotoLimb(ctx, SPRITES.armUpper, rightIK.shoulder, rightIK.elbow, armThick, false, 18, 4);
 
     // Draw working body with subtle Head/Gaze Tracking (Upgrade 2b)
     if (sp.ready) {
@@ -1364,54 +1364,82 @@
     }
   }
 
+  /* Marker hand geometry (hand-marker.webp, 260x228 source px):
+     nib tip ~(2, 11); wrist joint on the wrist centre-line ~(146, 181) where the wrist is still
+     fully opaque; the wrist continues past it and feathers out toward the bottom edge.
+     wristAxisAng = direction of the wrist centre-line pointing OUT of the wrist (down-right, ~64deg). */
+  const MARKER_HAND = {
+    nibX: 2, nibY: 11,
+    wristX: 146, wristY: 181,
+    wristAxisAng: Math.atan2(25.5, 12.5),
+  };
+  const markerHandScale = (onStoolFrac) => (onStoolFrac > 0.35 ? 0.245 : 0.28); // dial units per source px
+
   function computeMarkerWristFromNib(nibPt, shR, shakeRot) {
-    // Hand-marker.webp (260x228): nib=(0.0077,0.0482), wrist=(0.587,0.86)
-    const baseDx = 56;
-    const baseDy = 24;
-    const c = Math.cos(shakeRot || 0);
-    const s = Math.sin(shakeRot || 0);
-    return {
-      x: nibPt.x + baseDx * c - baseDy * s,
-      y: nibPt.y + baseDx * s + baseDy * c,
-    };
+    // Approximate wrist position for the IK solve (wrist sits roughly beyond the nib, away from the shoulder)
+    const d = Math.hypot(MARKER_HAND.wristX - MARKER_HAND.nibX, MARKER_HAND.wristY - MARKER_HAND.nibY) * 0.28;
+    const vx = nibPt.x - shR.x, vy = nibPt.y - shR.y;
+    const n = Math.hypot(vx, vy) || 1;
+    return { x: nibPt.x + (vx / n) * d, y: nibPt.y + (vy / n) * d };
   }
 
   function drawRightArmAndMarker(ctx, ik, nibPt, press, shakeRot, onStoolFrac) {
     const sp = SPRITES.handMarker;
-    const foreThick = onStoolFrac > 0.35 ? 31 : 36;
+    const foreThick = onStoolFrac > 0.35 ? 27 : 31;
+    let wristJoin;
 
-    if (sp.ready) {
-      const h = (onStoolFrac > 0.35 ? 84 : 96) * (0.95 + press * 0.08);
-      const w = h * (sp.w / sp.h);
-      const nibLocalX = w * sp.nibU;
-      const nibLocalY = h * sp.nibV;
-      const wxLocal = w * sp.wristU - nibLocalX;
-      const wyLocal = h * sp.wristV - nibLocalY;
-
-      // Orient hand naturally so wrist points smoothly toward elbow
-      const dxE = ik.elbow.x - nibPt.x;
-      const dyE = ik.elbow.y - nibPt.y;
-      const toElbowAng = Math.atan2(dyE, dxE);
-      const refAng = Math.atan2(wyLocal, wxLocal);
-      const rot = clamp(toElbowAng - refAng, -1.35, 0.85) + (shakeRot || 0);
-
-      const c = Math.cos(rot);
-      const s = Math.sin(rot);
-      const wristJoin = {
-        x: nibPt.x + wxLocal * c - wyLocal * s,
-        y: nibPt.y + wxLocal * s + wyLocal * c,
-      };
-
-      drawPhotoLimb(ctx, SPRITES.armFore, ik.elbow, wristJoin, foreThick, false, 20, 14);
-
-      ctx.save();
-      ctx.translate(nibPt.x, nibPt.y);
-      ctx.rotate(rot);
-      ctx.drawImage(sp.img, -nibLocalX, -nibLocalY, w, h);
-      ctx.restore();
-    } else {
-      drawPhotoLimb(ctx, SPRITES.armFore, ik.elbow, ik.wrist, foreThick, false, 20, 14);
+    if (!sp.ready) {
+      drawPhotoLimb(ctx, SPRITES.armFore, ik.elbow, ik.wrist, foreThick, false, 20, 8);
+      return;
     }
+
+    const k = markerHandScale(onStoolFrac) * (0.98 + press * 0.02);
+    const w = 260 * k;
+    const h = 228 * k;
+    // wrist joint relative to the nib, in dial units (unrotated)
+    const wxLocal = (MARKER_HAND.wristX - MARKER_HAND.nibX) * k;
+    const wyLocal = (MARKER_HAND.wristY - MARKER_HAND.nibY) * k;
+
+    // Closed-form solve: find the rotation where the wrist centre-line, extended outward,
+    // passes straight through the elbow, so the forearm flows directly into the wrist.
+    // elbow - nib = R(rot) * (v + lambda * u), lambda >= 0
+    const axisOut = MARKER_HAND.wristAxisAng;
+    const ux = Math.cos(axisOut), uy = Math.sin(axisOut);
+    const Ex = ik.elbow.x - nibPt.x, Ey = ik.elbow.y - nibPt.y;
+    const Bq = 2 * (wxLocal * ux + wyLocal * uy);
+    const Cq = wxLocal * wxLocal + wyLocal * wyLocal - (Ex * Ex + Ey * Ey);
+    const disc = Bq * Bq - 4 * Cq;
+    let rot;
+    if (disc >= 0) {
+      const lam = (-Bq + Math.sqrt(disc)) / 2;
+      const qx = wxLocal + Math.max(lam, 0) * ux;
+      const qy = wyLocal + Math.max(lam, 0) * uy;
+      rot = Math.atan2(Ey, Ex) - Math.atan2(qy, qx);
+    } else {
+      // Elbow closer than the wrist length: aim the wrist straight back at the elbow
+      rot = Math.atan2(Ey, Ex) - Math.atan2(wyLocal, wxLocal) + Math.PI;
+    }
+    rot += 0.08 * clamp(press, 0, 1) + (shakeRot || 0) * 0.6; // subtle natural wrist cock
+    {
+      const c = Math.cos(rot), s = Math.sin(rot);
+
+      wristJoin = { x: nibPt.x + wxLocal * c - wyLocal * s, y: nibPt.y + wxLocal * s + wyLocal * c };
+    }
+
+    // Forearm runs from the elbow to just past the wrist joint, hidden under the opaque wrist
+    const foreAng = Math.atan2(wristJoin.y - ik.elbow.y, wristJoin.x - ik.elbow.x);
+    // reach well into the hand's wrist (toward the palm) so the forearm sits under the feathered wrist
+    const ext = 22 * (k / 0.28);
+    const foreEnd = { x: wristJoin.x + Math.cos(foreAng) * ext, y: wristJoin.y + Math.sin(foreAng) * ext };
+    // no backward overlap past the elbow: the upper arm already covers the elbow joint, and a
+    // backward stub would poke out past the wrist whenever the elbow sits close to the hand
+    drawPhotoLimb(ctx, SPRITES.armFore, ik.elbow, foreEnd, foreThick, false, 0, 0);
+
+    ctx.save();
+    ctx.translate(nibPt.x, nibPt.y);
+    ctx.rotate(rot);
+    ctx.drawImage(sp.img, -MARKER_HAND.nibX * k, -MARKER_HAND.nibY * k, w, h);
+    ctx.restore();
   }
 
   /* ======================== UPGRADE 5B: GLASS CONTACT PROXIMITY SHADOWS ======================== */
