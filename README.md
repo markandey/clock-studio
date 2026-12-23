@@ -17,7 +17,6 @@ An offline-first clock with **13 distinct faces**, simultaneous **12-hour and 24
 10. Binary BCD — binary-coded decimal dots with toggleable guides
 11. Solar Orbital — 24-hour day/night ring with sun and moon
 12. Neon Cyber — HUD digital clock with seconds progress bar
-13. Novelty Split — line-art legs as hour and minute hands (splits wide at 9:15)
 
 ## Controls
 - Switch faces: picker button, ‹ › buttons, swipe left/right, ← → keys, number keys

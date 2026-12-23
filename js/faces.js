@@ -42,13 +42,65 @@
   function t24(t, secs) { return pad(t.h) + ":" + pad(t.m) + (secs ? ":" + pad(t.s) : ""); }
 
   /* =====================================================================
+     Fixed-light-source depth (3D hand shadows)
+     The light is fixed in dial space (upper-left), so every shadow falls toward the lower-right
+     (~133° clockwise from 12) no matter which way a hand points. Each shadow filter therefore
+     sits on an UNROTATED wrapper <g> around the rotated hand; putting it on the rotated element
+     would spin the shadow with the hand. filterUnits="userSpaceOnUse" spans the whole dial so
+     nothing is clipped. Shadow offset/blur grow with the hand's height in the horological stack:
+     hour (lowest) < minute < second (highest, floats highest above the dial).
+     ===================================================================== */
+  const LIGHT_DX = 0.7314, LIGHT_DY = 0.6820; // unit vector toward lower-right (133°)
+  function shadowFilter(defs, id, o) {
+    const f = svg("filter", { id, filterUnits: "userSpaceOnUse", x: -400, y: -400, width: 1800, height: 1800, "color-interpolation-filters": "sRGB" }, defs);
+    const d = o.dist || 0;
+    svg("feDropShadow", { dx: f2(d * LIGHT_DX), dy: f2(d * LIGHT_DY), stdDeviation: o.blur || 0, "flood-color": o.color || "#000", "flood-opacity": o.opacity == null ? 0.3 : o.opacity, result: "sh" }, f);
+    if (o.rim) {
+      // subtle bevel: the hand's upper-left edge catches the light (rim = alpha minus alpha shifted toward lower-right)
+      svg("feOffset", { in: "SourceAlpha", dx: f2(o.rim.w * LIGHT_DX), dy: f2(o.rim.w * LIGHT_DY), result: "rimOff" }, f);
+      svg("feComposite", { in: "SourceAlpha", in2: "rimOff", operator: "out", result: "rimA" }, f);
+      svg("feFlood", { "flood-color": o.rim.color || "#fff", "flood-opacity": o.rim.opacity, result: "rimC" }, f);
+      svg("feComposite", { in: "rimC", in2: "rimA", operator: "in", result: "rim" }, f);
+      const m = svg("feMerge", {}, f);
+      svg("feMergeNode", { in: "sh" }, m); svg("feMergeNode", { in: "SourceGraphic" }, m); svg("feMergeNode", { in: "rim" }, m);
+    }
+    return f;
+  }
+  /* Recessed-dial shading: inner shadow from the bezel on the upper-left inside edge and a faint
+     reflected light on the lower-right inside edge, so the dial reads as set into its case. */
+  function recessFilter(defs, id, o) {
+    const f = svg("filter", { id, filterUnits: "userSpaceOnUse", x: -400, y: -400, width: 1800, height: 1800, "color-interpolation-filters": "sRGB" }, defs);
+    const edge = (dx, dy, color, op, tag) => {
+      svg("feOffset", { in: "SourceAlpha", dx: f2(dx * LIGHT_DX), dy: f2(dy * LIGHT_DY), result: tag + "o" }, f);
+      svg("feComposite", { in: "SourceAlpha", in2: tag + "o", operator: "out", result: tag + "a" }, f);
+      svg("feGaussianBlur", { in: tag + "a", stdDeviation: o.blur, result: tag + "b" }, f);
+      svg("feComposite", { in: tag + "b", in2: "SourceAlpha", operator: "in", result: tag + "c" }, f);
+      svg("feFlood", { "flood-color": color, "flood-opacity": op, result: tag + "f" }, f);
+      svg("feComposite", { in: tag + "f", in2: tag + "c", operator: "in", result: tag }, f);
+    };
+    edge(o.dist, o.dist, "#000", o.dark, "dk");          // shadow cast by upper-left bezel onto dial
+    edge(-o.dist * 0.7, -o.dist * 0.7, o.lightColor || "#fff", o.light, "lt"); // faint bounce on lower-right
+    const m = svg("feMerge", {}, f);
+    svg("feMergeNode", { in: "SourceGraphic" }, m); svg("feMergeNode", { in: "dk" }, m); svg("feMergeNode", { in: "lt" }, m);
+    return f;
+  }
+  /* Unrotated wrapper that carries a fixed-direction shadow filter. */
+  function shadowWrap(parent, id) { return svg("g", { class: "shadow-wrap", filter: "url(#" + id + ")" }, parent); }
+
+  /* =====================================================================
      1. SWISS RAILWAY
      ===================================================================== */
   const swiss = {
     id: "swiss", name: "Swiss Railway", kind: "analog", bg: "#e9e7e2", readout: true,
     mount(host) {
       const s = dialSvg(host); this.svg = s;
-      svg("circle", { cx: 500, cy: 500, r: 492, fill: "#fbfbf9" }, s);
+      const defs = svg("defs", {}, s);
+      shadowFilter(defs, "swShH", { dist: 6, blur: 2.6, opacity: 0.30 });
+      shadowFilter(defs, "swShM", { dist: 11, blur: 4.6, opacity: 0.26 });
+      shadowFilter(defs, "swShS", { dist: 22, blur: 8.5, opacity: 0.22 });
+      shadowFilter(defs, "swShCap", { dist: 3.5, blur: 2, opacity: 0.38 });
+      recessFilter(defs, "swRecess", { dist: 14, blur: 9, dark: 0.16, light: 0.55 });
+      svg("circle", { cx: 500, cy: 500, r: 492, fill: "#fbfbf9", filter: "url(#swRecess)" }, s);
       svg("circle", { cx: 500, cy: 500, r: 492, fill: "none", stroke: "#d5d3ce", "stroke-width": 3 }, s);
       for (let i = 0; i < 60; i++) {
         const hour = i % 5 === 0;
@@ -57,13 +109,15 @@
         svg("line", { x1: f2(x1), y1: f2(y1), x2: f2(x2), y2: f2(y2), stroke: "#111", "stroke-width": hour ? 30 : 9, "stroke-linecap": "butt" }, s);
       }
       // hands
-      this.hh = svg("rect", { x: 500 - 21, y: 500 - 270, width: 42, height: 270 + 70, fill: "#111" }, s);
-      this.mh = svg("rect", { x: 500 - 21, y: 500 - 405, width: 42, height: 405 + 90, fill: "#111" }, s);
-      const g = svg("g", {}, s); this.sh = g;
+      this.hh = svg("rect", { x: 500 - 21, y: 500 - 270, width: 42, height: 270 + 70, fill: "#111" }, shadowWrap(s, "swShH"));
+      this.mh = svg("rect", { x: 500 - 21, y: 500 - 405, width: 42, height: 405 + 90, fill: "#111" }, shadowWrap(s, "swShM"));
+      const g = svg("g", {}, shadowWrap(s, "swShS")); this.sh = g;
       svg("line", { x1: 500, y1: 500 + 120, x2: 500, y2: 500 - 330, stroke: "#e2231a", "stroke-width": 11 }, g);
       svg("circle", { cx: 500, cy: 500 - 352, r: 36, fill: "#e2231a" }, g);
       svg("circle", { cx: 500, cy: 500 - 440, r: 0, fill: "none" }, g);
-      svg("circle", { cx: 500, cy: 500, r: 14, fill: "#e2231a" }, s);
+      const capW = shadowWrap(s, "swShCap");
+      svg("circle", { cx: 500, cy: 500, r: 14, fill: "#e2231a" }, capW);
+      svg("circle", { cx: 497.5, cy: 497.5, r: 5, fill: "#ff8a80", opacity: .55 }, capW);
     },
     update(t) {
       const sec = t.s + t.ms / 1000, min = t.m + sec / 60, hr = (t.h % 12) + min / 60;
@@ -80,8 +134,15 @@
     id: "bauhaus", name: "Bauhaus Minimal", kind: "analog", bg: "#f1ece1", readout: true,
     mount(host) {
       const s = dialSvg(host); this.svg = s;
+      const defs = svg("defs", {}, s);
+      shadowFilter(defs, "bhShH", { dist: 6, blur: 2.6, opacity: 0.28 });
+      shadowFilter(defs, "bhShM", { dist: 11, blur: 4.6, opacity: 0.25 });
+      shadowFilter(defs, "bhShS", { dist: 22, blur: 8.5, opacity: 0.21 });
+      shadowFilter(defs, "bhShCap", { dist: 3.5, blur: 2, opacity: 0.34 });
+      recessFilter(defs, "bhRecess", { dist: 14, blur: 9, dark: 0.14, light: 0.5 });
       // geometric composition blocks
-      svg("circle", { cx: 500, cy: 500, r: 470, fill: "#f7f3ea", stroke: "#1b1b1b", "stroke-width": 6 }, s);
+      svg("circle", { cx: 500, cy: 500, r: 470, fill: "#f7f3ea", filter: "url(#bhRecess)" }, s);
+      svg("circle", { cx: 500, cy: 500, r: 470, fill: "none", stroke: "#1b1b1b", "stroke-width": 6 }, s);
       svg("circle", { cx: 500, cy: 500, r: 300, fill: "none", stroke: "#1b1b1b", "stroke-width": 2, opacity: .25 }, s);
       for (let i = 0; i < 12; i++) {
         const [x, y] = pt(500, 500, 410, i * 30);
@@ -94,10 +155,12 @@
         const tx = svg("text", { x: f2(x), y: f2(y), "text-anchor": "middle", "dominant-baseline": "central", "font-family": "Inter, sans-serif", "font-weight": 800, "font-size": 64, fill: "#1b1b1b" }, s);
         tx.textContent = txt;
       });
-      this.hh = svg("rect", { x: 500 - 17, y: 500 - 240, width: 34, height: 240 + 60, rx: 17, fill: "#1f4fa3" }, s);
-      this.mh = svg("rect", { x: 500 - 11, y: 500 - 360, width: 22, height: 360 + 70, rx: 11, fill: "#1b1b1b" }, s);
-      this.sh = svg("line", { x1: 500, y1: 500 + 110, x2: 500, y2: 500 - 430, stroke: "#d7261e", "stroke-width": 5 }, s);
-      svg("circle", { cx: 500, cy: 500, r: 22, fill: "#f2b705", stroke: "#1b1b1b", "stroke-width": 5 }, s);
+      this.hh = svg("rect", { x: 500 - 17, y: 500 - 240, width: 34, height: 240 + 60, rx: 17, fill: "#1f4fa3" }, shadowWrap(s, "bhShH"));
+      this.mh = svg("rect", { x: 500 - 11, y: 500 - 360, width: 22, height: 360 + 70, rx: 11, fill: "#1b1b1b" }, shadowWrap(s, "bhShM"));
+      this.sh = svg("line", { x1: 500, y1: 500 + 110, x2: 500, y2: 500 - 430, stroke: "#d7261e", "stroke-width": 5 }, shadowWrap(s, "bhShS"));
+      const capW = shadowWrap(s, "bhShCap");
+      svg("circle", { cx: 500, cy: 500, r: 22, fill: "#f2b705", stroke: "#1b1b1b", "stroke-width": 5 }, capW);
+      svg("circle", { cx: 494, cy: 494, r: 6, fill: "#fff3b0", opacity: .7 }, capW);
     },
     update(t) {
       const sec = t.s + t.ms / 1000, min = t.m + sec / 60, hr = (t.h % 12) + min / 60;
@@ -118,8 +181,16 @@
       const rg = svg("radialGradient", { id: "pilotDial", cx: "50%", cy: "45%", r: "60%" }, defs);
       svg("stop", { offset: "0", "stop-color": "#1a1e24" }, rg);
       svg("stop", { offset: "1", "stop-color": "#07080a" }, rg);
+      // dark dial: deeper shadows plus a faint lit rim on each hand's upper-left edge for 3D separation
+      shadowFilter(defs, "plShH", { dist: 6, blur: 2.6, opacity: 0.85, rim: { w: 2.2, color: "#ffffff", opacity: 0.55 } });
+      shadowFilter(defs, "plShM", { dist: 11, blur: 4.6, opacity: 0.8, rim: { w: 2.2, color: "#ffffff", opacity: 0.55 } });
+      shadowFilter(defs, "plShS", { dist: 22, blur: 8.5, opacity: 0.7, rim: { w: 1.4, color: "#ffb199", opacity: 0.6 } });
+      shadowFilter(defs, "plShSub", { dist: 4, blur: 2, opacity: 0.8, rim: { w: 1.2, color: "#ffb199", opacity: 0.55 } });
+      shadowFilter(defs, "plShCap", { dist: 3.5, blur: 2, opacity: 0.85 });
+      recessFilter(defs, "plRecess", { dist: 16, blur: 11, dark: 0.75, light: 0.07 });
       svg("circle", { cx: 500, cy: 500, r: 494, fill: "#2a2e35" }, s);
-      svg("circle", { cx: 500, cy: 500, r: 478, fill: "url(#pilotDial)", stroke: "#3b414a", "stroke-width": 3 }, s);
+      svg("circle", { cx: 500, cy: 500, r: 478, fill: "url(#pilotDial)", filter: "url(#plRecess)" }, s);
+      svg("circle", { cx: 500, cy: 500, r: 478, fill: "none", stroke: "#3b414a", "stroke-width": 3 }, s);
       const LUME = "#cfeecb";
       for (let i = 0; i < 60; i++) {
         const a = i * 6;
@@ -143,7 +214,8 @@
       }
       // 24h subdial at 6
       const sc = [500, 672], sr = 118;
-      svg("circle", { cx: sc[0], cy: sc[1], r: sr, fill: "#0d1014", stroke: "#4a515b", "stroke-width": 3 }, s);
+      svg("circle", { cx: sc[0], cy: sc[1], r: sr, fill: "#0d1014", filter: "url(#plRecess)" }, s);
+      svg("circle", { cx: sc[0], cy: sc[1], r: sr, fill: "none", stroke: "#4a515b", "stroke-width": 3 }, s);
       for (let i = 0; i < 24; i++) {
         const [x1, y1] = pt(sc[0], sc[1], i % 6 === 0 ? sr - 22 : sr - 12, i * 15);
         const [x2, y2] = pt(sc[0], sc[1], sr - 4, i * 15);
@@ -154,17 +226,19 @@
         const tx = svg("text", { x: f2(x), y: f2(y), "text-anchor": "middle", "dominant-baseline": "central", "font-family": "Inter, sans-serif", "font-weight": 600, "font-size": 24, fill: "#c9d0d6" }, s);
         tx.textContent = pad(n);
       });
-      this.sub = svg("line", { x1: sc[0], y1: sc[1] + 16, x2: sc[0], y2: sc[1] - sr + 26, stroke: "#ff5a36", "stroke-width": 5 }, s);
-      svg("circle", { cx: sc[0], cy: sc[1], r: 7, fill: "#ff5a36" }, s);
+      this.sub = svg("line", { x1: sc[0], y1: sc[1] + 16, x2: sc[0], y2: sc[1] - sr + 26, stroke: "#ff5a36", "stroke-width": 5 }, shadowWrap(s, "plShSub"));
+      svg("circle", { cx: sc[0], cy: sc[1], r: 7, fill: "#ff5a36" }, shadowWrap(s, "plShCap"));
       const brand = svg("text", { x: 500, y: 318, "text-anchor": "middle", "font-family": "Inter, sans-serif", "font-weight": 700, "font-size": 30, fill: "#c9d0d6", "letter-spacing": 8 }, s);
       brand.textContent = "CHRONOGRAPH";
       // hands: sword hands with lume
-      this.hh = svg("polygon", { points: "500,215 520,300 512,560 488,560 480,300", fill: LUME, stroke: "#e9eef2", "stroke-width": 5, "stroke-linejoin": "round" }, s);
-      this.mh = svg("polygon", { points: "500,95 516,200 510,565 490,565 484,200", fill: LUME, stroke: "#e9eef2", "stroke-width": 5, "stroke-linejoin": "round" }, s);
-      const g = svg("g", {}, s); this.sh = g;
+      this.hh = svg("polygon", { points: "500,215 520,300 512,560 488,560 480,300", fill: LUME, stroke: "#e9eef2", "stroke-width": 5, "stroke-linejoin": "round" }, shadowWrap(s, "plShH"));
+      this.mh = svg("polygon", { points: "500,95 516,200 510,565 490,565 484,200", fill: LUME, stroke: "#e9eef2", "stroke-width": 5, "stroke-linejoin": "round" }, shadowWrap(s, "plShM"));
+      const g = svg("g", {}, shadowWrap(s, "plShS")); this.sh = g;
       svg("line", { x1: 500, y1: 500 + 120, x2: 500, y2: 500 - 440, stroke: "#ff5a36", "stroke-width": 4 }, g);
       svg("circle", { cx: 500, cy: 500 + 90, r: 14, fill: "none", stroke: "#ff5a36", "stroke-width": 4 }, g);
-      svg("circle", { cx: 500, cy: 500, r: 12, fill: "#e9eef2" }, s);
+      const capW = shadowWrap(s, "plShCap");
+      svg("circle", { cx: 500, cy: 500, r: 12, fill: "#e9eef2" }, capW);
+      svg("circle", { cx: 497, cy: 497, r: 4.5, fill: "#ffffff", opacity: .9 }, capW);
     },
     update(t) {
       const sec = t.s + t.ms / 1000, min = t.m + sec / 60, hr = (t.h % 12) + min / 60;
@@ -609,6 +683,7 @@
       svg("feGaussianBlur", { stdDeviation: 7, result: "b" }, glow);
       const mg = svg("feMerge", {}, glow); svg("feMergeNode", { in: "b" }, mg); svg("feMergeNode", { in: "SourceGraphic" }, mg);
       const mkGrad = (id, c1, c2) => { const g = svg("linearGradient", { id, x1: 0, y1: 0, x2: 1, y2: 1 }, defs); svg("stop", { offset: 0, "stop-color": c1 }, g); svg("stop", { offset: 1, "stop-color": c2 }, g); };
+      shadowFilter(defs, "rgShDot", { dist: 5, blur: 3, opacity: 0.7 });
       mkGrad("gH", "#ff5f6d", "#ffc371"); mkGrad("gM", "#36d1dc", "#5b86e5"); mkGrad("gS", "#a8ff78", "#78ffd6");
       this.arcs = [];
       const spec = [[440, 34, "gH", 12], [370, 34, "gM", 60], [300, 34, "gS", 60]];
@@ -623,7 +698,7 @@
         const arc = svg("circle", { cx: 500, cy: 500, r, fill: "none", stroke: "url(#" + g + ")", "stroke-width": w, "stroke-linecap": "round",
           "stroke-dasharray": "0 " + C, transform: "rotate(-90 500 500)", filter: "url(#ringGlow)" }, s);
         const [dx, dy] = pt(500, 500, r, 0);
-        const dot = svg("circle", { cx: f2(dx), cy: f2(dy), r: w * 0.22, fill: "#fff" }, s);
+        const dot = svg("circle", { cx: f2(dx), cy: f2(dy), r: w * 0.22, fill: "#fff", filter: "url(#rgShDot)" }, s);
         this.arcs.push({ arc, C, dot, r });
       });
       // 12 tick at top
@@ -732,6 +807,13 @@
       const glow = svg("filter", { id: "sunGlow", x: "-100%", y: "-100%", width: "300%", height: "300%" }, defs);
       svg("feGaussianBlur", { stdDeviation: 10, result: "b" }, glow);
       const mg = svg("feMerge", {}, glow); svg("feMergeNode", { in: "b" }, mg); svg("feMergeNode", { in: "SourceGraphic" }, mg);
+      // dark dial: deep shadows + faint lit rim on the upper-left edge of each hand
+      shadowFilter(defs, "soShH", { dist: 6, blur: 2.6, opacity: 0.85, rim: { w: 2.2, color: "#ffffff", opacity: 0.5 } });
+      shadowFilter(defs, "soShM", { dist: 11, blur: 4.6, opacity: 0.8, rim: { w: 1.8, color: "#ffffff", opacity: 0.5 } });
+      shadowFilter(defs, "soShS", { dist: 22, blur: 8.5, opacity: 0.7, rim: { w: 1.2, color: "#ffe0a8", opacity: 0.6 } });
+      shadowFilter(defs, "soShOrb", { dist: 7, blur: 4, opacity: 0.75 });
+      shadowFilter(defs, "soShCap", { dist: 3.5, blur: 2, opacity: 0.85 });
+      recessFilter(defs, "soRecess", { dist: 16, blur: 11, dark: 0.7, light: 0.06 });
       svg("circle", { cx: 500, cy: 500, r: 494, fill: "#070a14" }, s);
       // 24h ring: 96 segments, colour by sun elevation model (noon top, midnight bottom)
       const R1 = 420, R2 = 480;
@@ -759,7 +841,8 @@
         }
       }
       // inner analog dial
-      svg("circle", { cx: 500, cy: 500, r: 400, fill: "#0b0f1d", stroke: "rgba(255,255,255,.08)", "stroke-width": 2 }, s);
+      svg("circle", { cx: 500, cy: 500, r: 400, fill: "#0b0f1d", filter: "url(#soRecess)" }, s);
+      svg("circle", { cx: 500, cy: 500, r: 400, fill: "none", stroke: "rgba(255,255,255,.08)", "stroke-width": 2 }, s);
       for (let i = 0; i < 60; i++) {
         const major = i % 5 === 0;
         const [x1, y1] = pt(500, 500, major ? 356 : 372, i * 6), [x2, y2] = pt(500, 500, 388, i * 6);
@@ -771,10 +854,10 @@
         tx.textContent = String(n);
       }
       // sun & moon on the 24h ring
-      this.sun = svg("g", { filter: "url(#sunGlow)" }, s);
+      this.sun = svg("g", { filter: "url(#sunGlow)" }, shadowWrap(s, "soShOrb"));
       for (let i = 0; i < 8; i++) { const a = i * 45; const [x1, y1] = pt(0, 0, 27, a), [x2, y2] = pt(0, 0, 37, a); svg("line", { x1: f2(x1), y1: f2(y1), x2: f2(x2), y2: f2(y2), stroke: "#ffd24a", "stroke-width": 5, "stroke-linecap": "round" }, this.sun); }
       svg("circle", { cx: 0, cy: 0, r: 21, fill: "#ffd24a" }, this.sun);
-      this.moon = svg("g", {}, s);
+      this.moon = svg("g", {}, shadowWrap(s, "soShOrb"));
       svg("circle", { cx: 0, cy: 0, r: 20, fill: "#dfe6f5" }, this.moon);
       svg("circle", { cx: 8, cy: -5, r: 17, fill: "#0b0f1d", opacity: .0 }, this.moon);
       svg("circle", { cx: -6, cy: -4, r: 4, fill: "#b9c3da" }, this.moon);
@@ -782,10 +865,12 @@
       // orbit pointer line
       this.orbit = svg("line", { x1: 500, y1: 500, x2: 500, y2: 60, stroke: "rgba(255,210,74,.0)", "stroke-width": 2 }, s);
       // hands
-      this.hh = svg("line", { x1: 500, y1: 560, x2: 500, y2: 250, stroke: "#f4f6ff", "stroke-width": 18, "stroke-linecap": "round" }, s);
-      this.mh = svg("line", { x1: 500, y1: 570, x2: 500, y2: 150, stroke: "#f4f6ff", "stroke-width": 11, "stroke-linecap": "round" }, s);
-      this.sh = svg("line", { x1: 500, y1: 590, x2: 500, y2: 125, stroke: "#ffb347", "stroke-width": 3.5, "stroke-linecap": "round" }, s);
-      svg("circle", { cx: 500, cy: 500, r: 12, fill: "#ffb347" }, s);
+      this.hh = svg("line", { x1: 500, y1: 560, x2: 500, y2: 250, stroke: "#f4f6ff", "stroke-width": 18, "stroke-linecap": "round" }, shadowWrap(s, "soShH"));
+      this.mh = svg("line", { x1: 500, y1: 570, x2: 500, y2: 150, stroke: "#f4f6ff", "stroke-width": 11, "stroke-linecap": "round" }, shadowWrap(s, "soShM"));
+      this.sh = svg("line", { x1: 500, y1: 590, x2: 500, y2: 125, stroke: "#ffb347", "stroke-width": 3.5, "stroke-linecap": "round" }, shadowWrap(s, "soShS"));
+      const capW = shadowWrap(s, "soShCap");
+      svg("circle", { cx: 500, cy: 500, r: 12, fill: "#ffb347" }, capW);
+      svg("circle", { cx: 497, cy: 497, r: 4.5, fill: "#ffe6b8", opacity: .8 }, capW);
       this.phase = svg("text", { x: 500, y: 620, "text-anchor": "middle", "font-family": "Inter, sans-serif", "font-weight": 700, "font-size": 30, fill: "rgba(223,230,255,.6)", "letter-spacing": 6 }, s);
     },
     update(t) {
@@ -863,69 +948,6 @@
     },
   };
 
-
-  /* =====================================================================
-     13. NOVELTY SPLIT — minimalist line-art clock whose illustrated dancer legs are the hands
-     ===================================================================== */
-  // The legs are generated black-ink line-art illustrations (transparent PNGs in assets/novelty/).
-  // Each PNG was straightened so the hip pivot and the toe tip share one vertical axis, and the
-  // hip pivot is placed exactly at the dial centre (500, 500); rotating the <g> by the hand angle
-  // therefore points the toe tip straight at the matching position on the dial.
-  // Modest editorial fashion / ballet line drawing: outline legs only, no body.
-  const NS_IMG = {
-    // w, h: PNG pixel size; hip: pivot in PNG pixels; len: pivot->toe distance in PNG pixels; reach: toe distance in dial units
-    hour: { href: "assets/novelty/leg-hour.png",   w: 187, h: 999, hip: [83.81, 912.80], len: 900, reach: 292 },
-    min:  { href: "assets/novelty/leg-minute.png", w: 238, h: 1150, hip: [114.88, 1037.32], len: 1024, reach: 338 },
-  };
-  const NS_BODY = "assets/novelty/center-body.png";
-  const novelty = {
-    id: "novelty", name: "Novelty Split", kind: "analog", bg: "#a88fa8", readout: true,
-    mount(host) {
-      const s = dialSvg(host); this.svg = s;
-      const TAUPE = "#9a8272", INK = "#111111", DIAL = "#f8f8f6", LEG = "#fafaf7";
-      svg("circle", { cx: 500, cy: 500, r: 475, fill: TAUPE }, s);
-      svg("circle", { cx: 500, cy: 500, r: 400, fill: DIAL }, s);
-      for (let i = 0; i < 12; i++) {
-        const a = (i * 30 + 15) * Math.PI / 180;
-        svg("line", { x1: f2(500 + 400 * Math.sin(a)), y1: f2(500 - 400 * Math.cos(a)), x2: f2(500 + 475 * Math.sin(a)), y2: f2(500 - 475 * Math.cos(a)), stroke: INK, "stroke-width": 10 }, s);
-      }
-      svg("circle", { cx: 500, cy: 500, r: 475, fill: "none", stroke: INK, "stroke-width": 12 }, s);
-      svg("circle", { cx: 500, cy: 500, r: 400, fill: "none", stroke: INK, "stroke-width": 11 }, s);
-      for (let n = 1; n <= 12; n++) {
-        const [x, y] = pt(500, 500, 355, n * 30);
-        const tx = svg("text", { x: f2(x), y: f2(y), "text-anchor": "middle", "dominant-baseline": "central", "font-family": "Inter, sans-serif", "font-weight": 600, "font-size": 55, fill: "#1a1a1a" }, s);
-        tx.textContent = String(n);
-      }
-      const mkLeg = (id, k) => {
-        const I = NS_IMG[k], sc = I.reach / I.len;
-        const g = svg("g", { id }, s);
-        const im = svg("image", {
-          x: f2(500 - I.hip[0] * sc), y: f2(500 - I.hip[1] * sc),
-          width: f2(I.w * sc), height: f2(I.h * sc),
-          preserveAspectRatio: "none",
-        }, g);
-        im.setAttribute("href", I.href);
-        im.setAttributeNS("http://www.w3.org/1999/xlink", "xlink:href", I.href);
-        return g;
-      };
-      // hour leg behind, minute leg in front (its opaque fill covers the back leg where they cross)
-      this.hourG = mkLeg("ns-hour-leg", "hour");
-      this.minG = mkLeg("ns-min-leg", "min");
-      // centre: steep top-down foreshortened line-art of the dancer's upper body (bun, face, shoulders,
-      // modest dance top, tucked arms, hips) as a compact transparent PNG, drawn on top of both leg
-      // pivots so the legs appear to emerge from behind her hips at every angle.
-      const BW = 148, BH = 197; // dial units (PNG aspect 676x900)
-      const body = svg("image", { id: "ns-body", x: f2(500 - BW / 2), y: f2(500 - BH / 2 + 4), width: BW, height: BH, preserveAspectRatio: "none" }, s);
-      body.setAttribute("href", NS_BODY);
-      body.setAttributeNS("http://www.w3.org/1999/xlink", "xlink:href", NS_BODY);
-    },
-    update(t) {
-      const sec = t.s + t.ms / 1000, min = t.m + sec / 60, hr = (t.h % 12) + min / 60;
-      this.hourG.setAttribute("transform", "rotate(" + f2(hr * 30) + " 500 500)");
-      this.minG.setAttribute("transform", "rotate(" + f2(min * 6) + " 500 500)");
-    },
-  };
-
-  window.CLOCK_FACES = [swiss, bauhaus, pilot, flip, nixie, led, editorial, word, rings, binary, solar, neon, novelty];
+  window.CLOCK_FACES = [swiss, bauhaus, pilot, flip, nixie, led, editorial, word, rings, binary, solar, neon];
   window.CLOCK_HELPERS = { t12, t24, wordPhrase };
 })();
