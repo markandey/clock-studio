@@ -877,6 +877,7 @@
     hour: { href: "assets/novelty/leg-hour.png",   w: 187, h: 999, hip: [83.81, 912.80], len: 900, reach: 292 },
     min:  { href: "assets/novelty/leg-minute.png", w: 238, h: 1150, hip: [114.88, 1037.32], len: 1024, reach: 338 },
   };
+  const NS_BODY = "assets/novelty/center-body.png";
   const novelty = {
     id: "novelty", name: "Novelty Split", kind: "analog", bg: "#a88fa8", readout: true,
     mount(host) {
@@ -910,8 +911,13 @@
       // hour leg behind, minute leg in front (its opaque fill covers the back leg where they cross)
       this.hourG = mkLeg("ns-hour-leg", "hour");
       this.minG = mkLeg("ns-min-leg", "min");
-      // modest minimalist line-art centre joint: a small rounded disc where both thigh tops overlap
-      svg("circle", { id: "ns-hip", cx: 500, cy: 500, r: 34, fill: LEG, stroke: INK, "stroke-width": 8 }, s);
+      // centre: steep top-down foreshortened line-art of the dancer's upper body (bun, face, shoulders,
+      // modest dance top, tucked arms, hips) as a compact transparent PNG, drawn on top of both leg
+      // pivots so the legs appear to emerge from behind her hips at every angle.
+      const BW = 148, BH = 197; // dial units (PNG aspect 676x900)
+      const body = svg("image", { id: "ns-body", x: f2(500 - BW / 2), y: f2(500 - BH / 2 + 4), width: BW, height: BH, preserveAspectRatio: "none" }, s);
+      body.setAttribute("href", NS_BODY);
+      body.setAttributeNS("http://www.w3.org/1999/xlink", "xlink:href", NS_BODY);
     },
     update(t) {
       const sec = t.s + t.ms / 1000, min = t.m + sec / 60, hr = (t.h % 12) + min / 60;
