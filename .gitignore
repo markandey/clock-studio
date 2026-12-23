@@ -3,3 +3,7 @@ tests/artifacts/
 package.json
 package-lock.json
 .DS_Store
+frosted-*-work/
+verify-out/
+*.tmp
+__pycache__/
