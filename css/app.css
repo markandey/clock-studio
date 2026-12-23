@@ -244,6 +244,8 @@ body[data-zen="1"] .test-badge { top: calc(var(--sat) + 10px); }
 }
 .nudges { display: flex; gap: 4px; flex-wrap: wrap; }
 .play { min-width: 84px; background: rgba(255,176,32,.2); }
+#speedSeg { flex-wrap: wrap; max-width: 100%; }
+#speedSeg button { min-width: 40px; text-align: center; }
 .presets { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; }
 .presets .btn { padding: 6px 2px; font-size: 12px; }
 @media (max-width: 420px) { .presets { grid-template-columns: repeat(3, 1fr); } }

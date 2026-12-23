@@ -12,6 +12,8 @@
   const R_GLASS = 446;
   const FLOOR_HORIZON_Y = 816; // wall-to-floor seam inside 1000x1000 dial
   const FLOOR_Y = 916;         // standing / walking feet grounded on flat floor plane
+  const WALK_STRIDE_PX = 670;  // measured ground travel per full 18-frame walk cycle
+  const CARRY_STRIDE_PX = 740; // measured ground travel per full 18-frame carry cycle
   const STOOL_EMPTY_Y = 876;   // slightly recessed empty stool grounded on flat floor
   const STOOL_ACTIVE_Y = 900;  // stool Y when seated or stepping onto it
   const STOOL_SLOTS = [360, 500, 640]; // Left, Center, Right inside circular glass
@@ -591,6 +593,63 @@
     };
   }
 
+  /* ======================== PLANTED WORK STANCE (NO FOOT GLIDING) ======================== */
+  // While erasing/drawing, her feet stay planted at ONE stance per stroke. The old code slid her whole
+  // body sideways with idealLeanFor(target) as the rag/marker travelled along the hand. Now the stance is
+  // fixed at the stroke's mid-reach and the difference is expressed as an upper-body lean (shear pivoted
+  // at her planted feet), so her feet stay on exactly the same floor pixels.
+  const WORK_STANCE_CACHE = new Array(1440).fill(null);
+  const stanceLeanX = (tx, side) => clamp((tx - 500) * 0.68 - side * 66, -205, 205);
+
+  function workStanceFor(idx) {
+    idx = ((idx % 1440) + 1440) % 1440;
+    if (WORK_STANCE_CACHE[idx]) return WORK_STANCE_CACHE[idx];
+    const h24 = Math.floor(idx / 60);
+    const m = idx % 60;
+    const h = h24 % 12;
+    const plan = DAY_SCHEDULE[idx];
+    const hStepCur = Math.floor(m / 10);
+    const hAngleCur = (h + hStepCur / 6) * 30;
+    const mNext = (m + 1) % 60;
+    const hNext = m === 59 ? (h + 1) % 12 : h;
+    const hStepNext = Math.floor(mNext / 10);
+    const hAngleNext = (hNext + hStepNext / 6) * 30;
+    const updateHour = (m % 10 === 9);
+    const mAngleCur = m * 6;
+    const mAngleNext = mNext * 6;
+    const H_LEN = 255;
+    const M_LEN = 368;
+    const near12 = (m >= 56 || m <= 3) || (mNext >= 56 || mNext <= 3);
+    const canStepOnStool = near12 && plan.stoolXEnd === 500;
+
+    const midX = (ang, len, seed) => handPoint(ang, 0.5, len, seed).x;
+    // minute-hand strokes: erase current minute hand (left-hand rag, side -1), draw next (right hand, side +1)
+    const minErase = stanceLeanX(midX(mAngleCur, M_LEN, m * 2.3 + h * 7.1), -1);
+    const minDraw = stanceLeanX(midX(mAngleNext, M_LEN, mNext * 2.3 + hNext * 7.1), 1);
+    let minLean = (minErase + minDraw) * 0.5;
+    let hourLean = minLean;
+    if (updateHour) {
+      const hourErase = stanceLeanX(midX(hAngleCur, H_LEN, h * 11 + hStepCur * 3.7), -1);
+      const hourDraw = stanceLeanX(midX(hAngleNext, H_LEN, hNext * 11 + hStepNext * 3.7), 1);
+      hourLean = (hourErase + hourDraw) * 0.5;
+    }
+    if (canStepOnStool) { minLean = 0; hourLean = 0; }
+    // Hour-update minutes: if the hour-hand strokes and the minute-hand strokes want very different
+    // standing spots, she takes real steps between them (handled in the timeline) instead of gliding.
+    const split = updateHour && !canStepOnStool && Math.abs(hourLean - minLean) > 70;
+    const res = {
+      hourX: 500 + hourLean,
+      minX: 500 + minLean,
+      split,
+      startX: 500 + (updateHour ? hourLean : minLean),
+      // Non-split hour-update minutes keep ONE stance (the hour stance) the whole minute, so the
+      // next minute must start there too.
+      endX: 500 + (split ? minLean : (updateHour ? hourLean : minLean)),
+    };
+    WORK_STANCE_CACHE[idx] = res;
+    return res;
+  }
+
   /* ======================== SCENE STATE COMPUTATION ======================== */
   function computeSceneState(t) {
     const h24 = t.h % 24;
@@ -647,7 +706,12 @@
     const nextHourZonePt = handPoint(hAngleNext, 0.85, H_LEN, hSeedNext);
 
     const startDrawLean = idealLeanFor(curMinTip.x, curMinTip.y, 1);
-    const startX = 500 + startDrawLean.lx;
+    // She begins each minute standing exactly where the previous minute's stroke left her planted.
+    const workStance = workStanceFor(h24 * 60 + m);
+    const prevWork = workStanceFor(h24 * 60 + m - 1);
+    const startX = prevWork.endX;
+    const startLeanY = startDrawLean.ly;
+    let stepWalk = false; // true while she takes real steps between hour-hand and minute-hand stances
 
     const estShoulderY = (zY, onStool) => {
       if (onStool) return 212;
@@ -682,6 +746,9 @@
     // Walking & carrying kinematics
     let walkDir = 1;
     let walkDist = 0;
+    let walkMoving = false;
+    const isMovingP = (p, d) => d > 3 && p > 0.015 && p < 0.985;
+    const returnDestX = workStance.startX; // planted stance for this minute's first stroke
     let carryLiftY = 0;
     let onStoolFrac = 0; // 0 = floor, 1 = standing on Center wooden stool
 
@@ -692,6 +759,7 @@
 
     // Marker shake visual cue
     let markerShakeRot = 0;
+    let upperShift = 0;
 
     let leftTarget = idleLeftAt(0, 0, 480, false);
     let rightTarget = idleRightAt(0, 0, 480, false);
@@ -736,8 +804,8 @@
         if (sec < stepBackEnd) {
           activeMode = sec < 2.95 ? "work" : applySwapTransition(2.95, stepBackEnd, sec, "work", "walk");
           const p = smoothstep(0, stepBackEnd, sec);
-          leanX = startDrawLean.lx;
-          leanY = lerp(startDrawLean.ly, 0, p);
+          leanX = startX - 500;
+          leanY = lerp(startLeanY, 0, p);
           workZoneY = lerp(curMinZonePt.y, 460, p);
           rightTarget = lerpPt(curMinTip, idleRightAt(leanX, leanY, workZoneY, false), easeInOut(p));
           rightPress = (1 - smoothstep(0, 0.8, sec)) * 0.55;
@@ -751,6 +819,7 @@
           leanX = curX - 500;
           walkDir = yogaX >= startX ? 1 : -1;
           walkDist = Math.abs(curX - startX);
+          walkMoving = isMovingP(p, Math.abs(yogaX - startX));
         } else if (sec < enterYogaEnd) {
           activeMode = applySwapTransition(walkToEnd, enterYogaEnd, sec, "walk", "yoga");
           leanX = yogaX - 500;
@@ -765,14 +834,14 @@
           walkDir = (500 - yogaX) >= 0 ? 1 : -1;
         } else {
           activeMode = "walk";
-          const preTgt = idealLeanFor(curMinTip.x, curMinTip.y, -1);
-          const destX = canStepOnStool ? 500 : 500 + preTgt.lx;
+          const destX = returnDestX;
           const p = clamp((sec - exitYogaEnd) / (44.0 - exitYogaEnd), 0, 1);
           const ep = easeInOut(p);
           const curX = lerp(yogaX, destX, ep);
           leanX = curX - 500;
           walkDir = destX >= yogaX ? 1 : -1;
-          walkDist = Math.abs(curX - yogaX);
+          walkDist = Math.abs(yogaX - startX) + Math.abs(curX - yogaX);
+          walkMoving = isMovingP(p, Math.abs(destX - yogaX));
         }
       } else if (plan.mode === "sit") {
         stoolX = plan.stoolXStart;
@@ -786,8 +855,8 @@
         if (sec < walkStart) {
           activeMode = sec < 1.15 ? "work" : applySwapTransition(1.15, walkStart, sec, "work", "walk");
           const p = smoothstep(0, walkStart, sec);
-          leanX = startDrawLean.lx;
-          leanY = lerp(startDrawLean.ly, 0, p);
+          leanX = startX - 500;
+          leanY = lerp(startLeanY, 0, p);
           workZoneY = lerp(curMinZonePt.y, 460, p);
           rightTarget = lerpPt(curMinTip, idleRightAt(leanX, leanY, workZoneY, false), easeInOut(p));
           rightPress = (1 - smoothstep(0, 0.7, sec)) * 0.55;
@@ -802,6 +871,7 @@
           leanX = curX - 500;
           walkDir = stoolX >= startX ? 1 : -1;
           walkDist = Math.abs(curX - startX);
+          walkMoving = isMovingP(p, Math.abs(stoolX - startX));
           stoolFloorAlpha = 1.0;
         } else if (sec < sitDownEnd) {
           activeMode = applySwapTransition(walkEnd, sitDownEnd, sec, "walk", "sit");
@@ -820,14 +890,14 @@
           stoolFloorAlpha = activeMode === "sit" ? 0.0 : 1.0;
         } else {
           activeMode = "walk";
-          const preTgt = idealLeanFor(curMinTip.x, curMinTip.y, -1);
-          const destX = canStepOnStool ? 500 : 500 + preTgt.lx;
+          const destX = returnDestX;
           const p = clamp((sec - standUpEnd) / (44.0 - standUpEnd), 0, 1);
           const ep = easeInOut(p);
           const curX = lerp(stoolX, destX, ep);
           leanX = curX - 500;
           walkDir = destX >= stoolX ? 1 : -1;
-          walkDist = Math.abs(curX - stoolX);
+          walkDist = Math.abs(stoolX - startX) + Math.abs(curX - stoolX);
+          walkMoving = isMovingP(p, Math.abs(destX - stoolX));
           stoolFloorAlpha = 1.0;
         }
       } else if (plan.mode === "walk") {
@@ -837,8 +907,8 @@
         if (sec < 1.8) {
           activeMode = sec < 1.25 ? "work" : applySwapTransition(1.25, 1.8, sec, "work", "walk");
           const p = smoothstep(0, 1.8, sec);
-          leanX = startDrawLean.lx;
-          leanY = lerp(startDrawLean.ly, 0, p);
+          leanX = startX - 500;
+          leanY = lerp(startLeanY, 0, p);
           workZoneY = lerp(curMinZonePt.y, 460, p);
           rightTarget = lerpPt(curMinTip, idleRightAt(leanX, leanY, workZoneY, false), easeInOut(p));
           rightPress = (1 - smoothstep(0, 0.7, sec)) * 0.55;
@@ -849,6 +919,7 @@
           leanX = wk.x - 500;
           walkDir = wk.dir;
           walkDist = wk.dist;
+          walkMoving = wk.moving > 0.35;
           activeMode = "walk";
         }
       } else {
@@ -867,8 +938,8 @@
         if (sec < 1.6) {
           activeMode = sec < 1.1 ? "work" : applySwapTransition(1.1, 1.6, sec, "work", "walk");
           const p = smoothstep(0, 1.6, sec);
-          leanX = startDrawLean.lx;
-          leanY = lerp(startDrawLean.ly, 0, p);
+          leanX = startX - 500;
+          leanY = lerp(startLeanY, 0, p);
           workZoneY = lerp(curMinZonePt.y, 460, p);
           rightTarget = lerpPt(curMinTip, idleRightAt(leanX, leanY, workZoneY, false), easeInOut(p));
           rightPress = (1 - smoothstep(0, 0.7, sec)) * 0.55;
@@ -884,6 +955,7 @@
           leanX = curX - 500;
           walkDir = xOld >= startX ? 1 : -1;
           walkDist = Math.abs(curX - startX);
+          walkMoving = isMovingP(p, Math.abs(xOld - startX));
           stoolX = xOld;
           stoolFloorAlpha = 1.0;
         } else if (sec < tPickEnd) {
@@ -901,7 +973,8 @@
           const curX = lerp(xOld, xNew, ep);
           leanX = curX - 500;
           walkDir = xNew >= xOld ? 1 : -1;
-          walkDist = Math.abs(curX - xOld);
+          walkDist = Math.abs(xOld - startX) + Math.abs(curX - xOld);
+          walkMoving = isMovingP(p, Math.abs(xNew - xOld));
           carryLiftY = Math.sin(p * Math.PI) * 5;
           stoolX = curX;
           stoolFloorAlpha = 0.0;
@@ -931,14 +1004,14 @@
           stoolFloorAlpha = activeMode === "sit" ? 0.0 : 1.0;
         } else {
           activeMode = "walk";
-          const preTgt = idealLeanFor(curMinTip.x, curMinTip.y, -1);
-          const destX = canStepOnStool ? 500 : 500 + preTgt.lx;
+          const destX = returnDestX;
           const p = clamp((sec - standUpEnd) / (44.0 - standUpEnd), 0, 1);
           const ep = easeInOut(p);
           const curX = lerp(xNew, destX, ep);
           leanX = curX - 500;
           walkDir = destX >= xNew ? 1 : -1;
-          walkDist = Math.abs(curX - xNew);
+          walkDist = Math.abs(xOld - startX) + Math.abs(xNew - xOld) + Math.abs(curX - xNew);
+          walkMoving = isMovingP(p, Math.abs(destX - xNew));
           stoolX = xNew;
           stoolFloorAlpha = 1.0;
         }
@@ -951,15 +1024,25 @@
       stoolFloorAlpha = 1.0;
       const p = clamp((sec - 44.0) / 3.0, 0, 1);
       const ep = easeInOut(p);
+      // Walk-mode minutes: finish stepping to the planted work stance by 45.2s, when the work pose takes over
+      // (otherwise her feet would jump from the in-progress walk position to the locked stance).
+      const pPos = plan.mode === "walk" ? clamp((sec - 44.0) / 1.2, 0, 1) : p;
+      const epPos = easeInOut(pPos);
       const firstTip = updateHour
         ? handPoint(hAngleCur, 1, H_LEN, hSeedCur)
         : handPoint(mAngleCur, 1, M_LEN, mSeedCur);
       const firstZoneY = updateHour ? curHourZonePt.y : curMinZonePt.y;
       const tgtLean = idealLeanFor(firstTip.x, firstTip.y, -1);
 
-      const fromX = plan.mode === "walk" ? plan.walkWaypoints[2] : (canStepOnStool ? 500 : 500 + tgtLean.lx);
-      const destX = canStepOnStool ? 500 : 500 + tgtLean.lx;
-      const curX = lerp(fromX, destX, ep);
+      // yoga / sit / move already walked back to the planted work stance by 44s; walk mode ends at waypoint 3
+      const arrivedX = plan.mode === "walk" ? plan.walkWaypoints[2] : returnDestX;
+      const fromX = arrivedX;
+      const destX = returnDestX;
+      const priorWalkDist = plan.mode === "yoga" ? Math.abs(plan.yogaX - startX) + Math.abs(returnDestX - plan.yogaX)
+        : plan.mode === "sit" ? Math.abs(plan.stoolXStart - startX) + Math.abs(returnDestX - plan.stoolXStart)
+        : plan.mode === "move" ? Math.abs(plan.stoolXStart - startX) + Math.abs(plan.stoolXEnd - plan.stoolXStart) + Math.abs(returnDestX - plan.stoolXEnd)
+        : Math.abs(plan.walkWaypoints[0] - startX) + Math.abs(plan.walkWaypoints[1] - plan.walkWaypoints[0]) + Math.abs(plan.walkWaypoints[2] - plan.walkWaypoints[1]);
+      const curX = lerp(fromX, destX, epPos);
       leanX = curX - 500;
       leanY = lerp(0, canStepOnStool ? 0 : tgtLean.ly, ep);
       workZoneY = lerp(460, firstZoneY, ep);
@@ -967,7 +1050,8 @@
       if (sec < 45.2) {
         activeMode = sec < 44.8 ? "walk" : applySwapTransition(44.8, 45.2, sec, "walk", "work");
         walkDir = destX >= fromX ? 1 : -1;
-        walkDist = Math.abs(curX - fromX) + 420;
+        walkDist = priorWalkDist + Math.abs(curX - fromX);
+        walkMoving = sec < 45.2 && isMovingP(pPos, Math.abs(destX - fromX));
       } else {
         activeMode = "work";
       }
@@ -1176,6 +1260,45 @@
       smudge = { angle: mAngleCur, len: M_LEN, seed: mSeedCur, alpha: 0.45, prog: 1 };
     }
 
+    // ---- Planted feet during the working phases (>= 45.2s): lock stance, lean the upper body ----
+    // Also covers the first seconds of the next minute, while she is still finishing/holding the stroke.
+    if (activeMode === "work" && (sec >= 45.2 || sec < 3.6)) {
+      const earlyHold = sec < 3.6;
+      // Early in the minute she is still standing where the previous minute's stroke left her (startX).
+      let stanceX = earlyHold ? startX : workStance.startX;
+      if (workStance.split && !earlyHold) {
+        const hourPhase = sec < 50.0 || (sec >= 54.1 && sec < 56.0);
+        const minutePhase = (sec >= 50.7 && sec < 53.5) || sec >= 56.6;
+        if (hourPhase) {
+          stanceX = workStance.hourX;
+        } else if (minutePhase) {
+          stanceX = workStance.minX;
+        } else {
+          // real steps between the hour-hand stance and the minute-hand stance
+          const a = sec < 53.5 ? 50.0 : (sec < 56.0 ? 53.5 : 56.0);
+          const b = sec < 53.5 ? 50.7 : (sec < 56.0 ? 54.1 : 56.6);
+          // 53.5..54.1 steps go BACK from the minute-hand stance to the hour-hand stance
+          const backToHour = sec >= 53.5 && sec < 56.0;
+          const p = clamp((sec - a) / (b - a), 0, 1);
+          stanceX = backToHour
+            ? lerp(workStance.minX, workStance.hourX, easeInOut(p))
+            : lerp(workStance.hourX, workStance.minX, easeInOut(p));
+          stepWalk = p > 0.02 && p < 0.98;
+          activeMode = "walk";
+          walkDir = (workStance.minX >= workStance.hourX ? 1 : -1) * (backToHour ? -1 : 1);
+          walkDist = 300 + Math.abs(stanceX - workStance.hourX);
+          walkMoving = stepWalk;
+        }
+      }
+      // Early hold: keep the previous stroke's lean, easing upright as she steps back to relax.
+      const desiredLean = earlyHold
+        ? (canStepOnStool ? clamp(startDrawLean.lx * 0.25, -24, 24) : startDrawLean.lx) * (1 - smoothstep(0.4, 3.0, sec))
+        : leanX;
+      leanX = stanceX - 500;
+      upperShift = canStepOnStool ? desiredLean : desiredLean - leanX;
+      if (stepWalk) upperShift = 0;
+    }
+
     // Determine single working posture & any vertical anticipation transition
     const workPose = onStoolFrac > 0.35 ? "stand" : workingPostureForY(workZoneY);
     if (activeMode === "work" && onStoolFrac <= 0.35) {
@@ -1196,7 +1319,8 @@
       leanX, leanY, breath, contPhase,
       activeMode, workPose, onStoolFrac, yogaKey, yogaFlip,
       transitionBlur, transitionScaleY, transitionOffsetY,
-      walkDir, walkDist, carryLiftY,
+      walkDir, walkDist, walkMoving, carryLiftY,
+      upperShift,
       stoolX, stoolFloorAlpha, stoolLiftY,
       leftTarget, rightTarget, leftPress, rightPress,
       markerShakeRot, gazeTarget,
@@ -1380,13 +1504,25 @@
     };
   }
 
+  // Horizontal shear factor of the upper-body lean while her feet stay planted (positive = lean right).
+  // Tuned so the shoulders shift by ~upperShift, capped at a natural ~0.22 lean.
+  function upperLeanSkew(st) {
+    if (!st || st.activeMode !== "work" || !st.upperShift || st.onStoolFrac > 0.35) return 0;
+    return clamp(st.upperShift / 560, -0.22, 0.22);
+  }
+
   function computeWorkingShoulders(st) {
     const r = computeWorkingBodyRect(st);
     const sp = r.sp;
-    return {
-      shL: { x: r.x + r.w * sp.shL[0], y: r.y + r.h * sp.shL[1] },
-      shR: { x: r.x + r.w * sp.shR[0], y: r.y + r.h * sp.shR[1] },
-    };
+    const shL = { x: r.x + r.w * sp.shL[0], y: r.y + r.h * sp.shL[1] };
+    const shR = { x: r.x + r.w * sp.shR[0], y: r.y + r.h * sp.shR[1] };
+    // Upper-body lean: shoulders move by the same horizontal offset the shear gives them
+    const k = upperLeanSkew(st);
+    if (k) {
+      shL.x += (r.bottomY - shL.y) * k;
+      shR.x += (r.bottomY - shR.y) * k;
+    }
+    return { shL, shR };
   }
 
   // Grounded contact shadow on the flat floor plane
@@ -1484,16 +1620,21 @@
     }
 
     if (st.activeMode === "walk") {
-      const frameIdx = Math.floor((((st.walkDist / 195) % 1) + 1) % 1 * SPRITES.sheetWalk.frames);
-      const flipX = st.walkDir > 0;
+      // Calibrated stride: ~670 dial px of ground travel per 18-frame walk cycle (was 195 => legs cycled
+      // ~3.4x too fast and the feet skated). Standing still => feet-together frame 2.
+      const frameIdx = st.walkMoving === false ? 2
+        : Math.floor((((st.walkDist / WALK_STRIDE_PX) % 1) + 1) % 1 * SPRITES.sheetWalk.frames);
+      const flipX = st.walkDir > 0; // source sheet faces left
       drawFloorShadow(ctx, cx, FLOOR_Y - 2, 92, 18, 0.78);
       drawSpriteSheetFrame(ctx, SPRITES.sheetWalk, frameIdx, cx, FLOOR_Y + st.transitionOffsetY, flipX, 0, st.transitionScaleY);
       return;
     }
 
     if (st.activeMode === "carry") {
-      const frameIdx = Math.floor((((st.walkDist / 195) % 1) + 1) % 1 * SPRITES.sheetCarry.frames);
-      const flipX = st.walkDir > 0;
+      // Calibrated carry stride: ~740 dial px per 18-frame cycle.
+      const frameIdx = st.walkMoving === false ? 2
+        : Math.floor((((st.walkDist / CARRY_STRIDE_PX) % 1) + 1) % 1 * SPRITES.sheetCarry.frames);
+      const flipX = st.walkDir > 0; // source sheet faces left
       drawFloorShadow(ctx, cx, FLOOR_Y - 2, 108, 20, 0.82);
       drawSpriteSheetFrame(ctx, SPRITES.sheetCarry, frameIdx, cx, FLOOR_Y + st.transitionOffsetY, flipX, st.carryLiftY, st.transitionScaleY);
       return;
@@ -1534,8 +1675,17 @@
     drawPhotoLimb(ctx, SPRITES.armUpper, leftIK.shoulder, leftIK.elbow, armThick, true, 18, 20);
     drawPhotoLimb(ctx, SPRITES.armUpper, rightIK.shoulder, rightIK.elbow, armThick, false, 18, 4);
 
-    // Draw working body with subtle Head/Gaze Tracking (Upgrade 2b)
+    // Draw working body with subtle Head/Gaze Tracking (Upgrade 2b).
+    // Planted-feet lean: shear the body horizontally, pivoted exactly at her feet (r.cx, r.bottomY),
+    // so the feet stay on the same floor pixels while torso, shoulders and head lean toward the stroke.
+    const leanK = upperLeanSkew(st);
     if (sp.ready) {
+      ctx.save();
+      if (leanK) {
+        ctx.translate(r.cx, r.bottomY);
+        ctx.transform(1, 0, -leanK, 1, 0, 0);
+        ctx.translate(-r.cx, -r.bottomY);
+      }
       const natW = sp.img.naturalWidth || sp.img.width;
       const natH = sp.img.naturalHeight || sp.img.height;
       const cutFrac = sp.headCut || 0.175;
@@ -1566,6 +1716,7 @@
         0, 0, natW, cutSrcY + 4,
         -r.w * 0.5, -r.h * cutFrac, r.w, r.h * cutFrac + 4
       );
+      ctx.restore();
       ctx.restore();
     }
   }
