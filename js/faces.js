@@ -865,177 +865,17 @@
 
 
   /* =====================================================================
-     13. NOVELTY SPLIT — minimalist line-art clock whose articulated legs are the hands
+     13. NOVELTY SPLIT — minimalist line-art clock whose illustrated dancer legs are the hands
      ===================================================================== */
-  // Each leg is a two-segment articulated limb (thigh -> knee -> calf -> ankle -> foot).
-  // The toe tip always lies on the exact clock ray of its hand, at the keyframed reach.
-  // Posture (knee flexion + side, foot angle, reach) comes from 12 hourly keyframes,
-  // blended with circular Catmull-Rom interpolation so motion is continuous all round.
-  // Modest minimalist black-outline / white-fill figure-drawing line art.
-  const NSC = 500;
-  const nsDir = (a) => [Math.sin(rad(a)), -Math.cos(rad(a))];
-  const nsF1 = (n) => Math.round(n * 10) / 10;
-  // sector keyframes: bend = signed knee flexion (deg, sign = side), foot = foot axis angle away from straight-ahead (deg, signed), reach = toe distance
-  const NS_KF = [
-   {bend:  55, foot:  20, reach: 300}, // 0  (12) raised, knee softly bent
-   {bend:  50, foot:  15, reach: 310}, // 1
-   {bend:  30, foot:  10, reach: 330}, // 2
-   {bend:  10, foot:   5, reach: 345}, // 3 extended
-   {bend: -20, foot: -55, reach: 335}, // 4
-   {bend: -25, foot: -75, reach: 330}, // 5
-   {bend: -12, foot: -85, reach: 335}, // 6 down, foot side profile
-   {bend:  25, foot:  75, reach: 330}, // 7
-   {bend:  20, foot:  55, reach: 335}, // 8
-   {bend: -10, foot:  -5, reach: 345}, // 9 extended
-   {bend: -30, foot: -10, reach: 330}, // 10
-   {bend: -50, foot: -15, reach: 310}, // 11
-  ];
-  function nsCr(p0,p1,p2,p3,t){const t2=t*t,t3=t2*t;return 0.5*((2*p1)+(-p0+p2)*t+(2*p0-5*p1+4*p2-p3)*t2+(-p0+3*p1-3*p2+p3)*t3);}
-  function nsSampleKF(kf, angle, flip){
-    const a = ((angle%360)+360)%360;
-    const x = a/30, i = Math.floor(x), t = x-i;
-    const g = k => kf[((k%12)+12)%12];
-    const out = {};
-    for (const key of Object.keys(kf[0])) out[key] = nsCr(g(i-1)[key], g(i)[key], g(i+1)[key], g(i+2)[key], t) * (flip && key !== 'reach' ? -1 : 1);
-    return out;
-  }
-  const nsRot = (v, a) => [v[0]*Math.cos(a) - v[1]*Math.sin(a), v[0]*Math.sin(a) + v[1]*Math.cos(a)];
-  function nsLegGeom(kind){
-    return kind === 'min'
-      ? {thigh:160, shin:150, footLen:112, wRoot:60, wThigh:66, wKnee:38, wCalf:46, wAnkle:21}
-      : {thigh:122, shin:114, footLen:100, wRoot:56, wThigh:62, wKnee:36, wCalf:43, wAnkle:20};
-  }
-  function nsSolve(kind, angle, hip){
-    const G = nsLegGeom(kind);
-    const p = nsSampleKF(NS_KF, angle, kind === 'hour');
-    const k = kind === 'min' ? 1 : 0.92;
-    const reach = p.reach * k;
-    const L1 = G.thigh*k, L2 = G.shin*k, fl = G.footLen*k;
-    const u = nsDir(angle);
-    const toe = [NSC + reach*u[0], NSC + reach*u[1]];
-    let fd = u.slice();
-    let A, K, shin;
-    const flex = Math.min(120, Math.abs(p.bend)) * Math.PI/180;
-    const sgn = p.foot >= 0 ? 1 : -1;
-    for (let it=0; it<8; it++){
-      A = [toe[0] - fl*0.84*fd[0], toe[1] - fl*0.84*fd[1]];
-      let vx = A[0]-hip[0], vy = A[1]-hip[1];
-      let d = Math.hypot(vx,vy); vx/=d; vy/=d;
-      // bone lengths sized so the knee flexes by exactly 'flex' over distance d
-      const L1 = d/(2*Math.cos(flex/2)) * 1.02, L2 = d/(2*Math.cos(flex/2)) * 0.98;
-      const a = (L1*L1 - L2*L2 + d*d)/(2*d);
-      const h = Math.sqrt(Math.max(0, L1*L1 - a*a));
-      const px = -vy*sgn, py = vx*sgn;
-      K = [hip[0]+vx*a + px*h, hip[1]+vy*a + py*h];
-      let sx = A[0]-K[0], sy = A[1]-K[1]; const sl = Math.hypot(sx,sy)||1; sx/=sl; sy/=sl;
-      shin = [sx, sy];
-      fd = nsRot(shin, rad(p.foot));
-    }
-    return {G: Object.assign({}, G, {L1, L2, fl, k}), p, toe, A, K, fd, shin, hip, reach, sgn};
-  }
-  function nsBez(pts){
-    let d = '';
-    for (let i=0;i<pts.length-1;i++){
-      const p0=pts[i-1]||pts[i], p1=pts[i], p2=pts[i+1], p3=pts[i+2]||p2;
-      const c1=[p1[0]+(p2[0]-p0[0])/6, p1[1]+(p2[1]-p0[1])/6];
-      const c2=[p2[0]-(p3[0]-p1[0])/6, p2[1]-(p3[1]-p1[1])/6];
-      d += ' C '+nsF1(c1[0])+' '+nsF1(c1[1])+' '+nsF1(c2[0])+' '+nsF1(c2[1])+' '+nsF1(p2[0])+' '+nsF1(p2[1]);
-    }
-    return d;
-  }
-  function nsCentreline(S){
-    const {hip, K, A} = S;
-    // smooth curve hip -> K -> A using quadratic through knee with control points
-    const dense = [];
-    const ctrl = [];
-    // points: hip, mid thigh, knee, mid calf, ankle
-    const mt = [hip[0]*0.45 + K[0]*0.55, hip[1]*0.45 + K[1]*0.55];
-    const mc = [K[0]*0.5 + A[0]*0.5, K[1]*0.5 + A[1]*0.5];
-    const pts = [hip, mt, K, mc, A];
-    for (let i=0;i<pts.length-1;i++){
-      const p0=pts[i-1]||pts[i], p1=pts[i], p2=pts[i+1], p3=pts[i+2]||p2;
-      for (let j=0;j<14;j++){ const t=j/14; dense.push([nsCr(p0[0],p1[0],p2[0],p3[0],t), nsCr(p0[1],p1[1],p2[1],p3[1],t)]); }
-    }
-    dense.push(A);
-    return dense;
-  }
-  function nsLegOutline(S){
-    const {G, hip, K, A, sgn} = S;
-    const dense = nsCentreline(S);
-    const L=[0]; for(let i=1;i<dense.length;i++) L.push(L[i-1]+Math.hypot(dense[i][0]-dense[i-1][0], dense[i][1]-dense[i-1][1]));
-    const total=L[L.length-1];
-    const kk = G.k;
-    const prof = (keys, s) => { for (let i=0;i<keys.length-1;i++){ if (s<=keys[i+1][0]){ const t=(s-keys[i][0])/(keys[i+1][0]-keys[i][0]); const tt=(1-Math.cos(Math.PI*t))/2; return (keys[i][1]+(keys[i+1][1]-keys[i][1])*tt)*kk; } } return keys[keys.length-1][1]*kk; };
-    // front side (kneecap side) and back side (calf side). back = bend side? inside of bend is back of knee.
-      const frontKeys = [[0,G.wRoot],[0.25,G.wThigh*0.95],[0.5,G.wKnee*1.05],[0.7,G.wCalf*0.80],[0.88,G.wAnkle+5],[1,G.wAnkle]];
-      const backKeys  = [[0,G.wRoot],[0.25,G.wThigh*1.06],[0.5,G.wKnee*0.95],[0.66,G.wCalf*1.15],[0.88,G.wAnkle+4],[1,G.wAnkle]];
-    const left=[], right=[];
-    for (let i=0;i<dense.length;i++){
-      const a=dense[Math.max(0,i-1)], b=dense[Math.min(dense.length-1,i+1)];
-      let tx=b[0]-a[0], ty=b[1]-a[1]; const tl=Math.hypot(tx,ty)||1; tx/=tl; ty/=tl;
-      // clockwise normal
-      const cx=-ty, cy=tx;
-      const s = L[i]/total;
-      // back side is the bend side = clockwise side if sgn>0
-      const wClock = sgn>0 ? prof(backKeys,s) : prof(frontKeys,s);
-      const wCCW = sgn>0 ? prof(frontKeys,s) : prof(backKeys,s);
-      left.push([dense[i][0]+cx*wClock, dense[i][1]+cy*wClock]);
-      right.push([dense[i][0]-cx*wCCW, dense[i][1]-cy*wCCW]);
-    }
-    const sub = arr => arr.filter((_,i)=>i%3===0 || i===arr.length-1);
-    const Lp=sub(left), Rp=sub(right);
-    let d = 'M '+nsF1(Lp[0][0])+' '+nsF1(Lp[0][1]) + nsBez(Lp);
-    const ra=Rp[Rp.length-1];
-    const back = dense[dense.length-5];
-    d += ' Q '+nsF1(A[0]+(A[0]-back[0])*0.5)+' '+nsF1(A[1]+(A[1]-back[1])*0.5)+' '+nsF1(ra[0])+' '+nsF1(ra[1]);
-    d += nsBez(Rp.slice().reverse());
-    d += ' Q '+nsF1(hip[0]-(K[0]-hip[0])*0.3)+' '+nsF1(hip[1]-(K[1]-hip[1])*0.3)+' '+nsF1(Lp[0][0])+' '+nsF1(Lp[0][1]) + ' Z';
-    return d;
-  }
-  function nsFootPath(S){
-    const {G, A, fd} = S;
-    const fl = G.fl;
-    const X = fd, Y = [-fd[1], fd[0]];
-    const mir = S.sgn >= 0 ? 1 : -1;
-    const P = (x,y) => [A[0] + X[0]*x*fl + Y[0]*y*mir*fl, A[1] + X[1]*x*fl + Y[1]*y*mir*fl];
-    // side-profile foot. +y = sole side? choose so heel is natural. We'll mirror y depending on... keep.
-    const seq = [
-      [-0.14,-0.24], // back ankle
-      [-0.28,-0.12], // heel back upper
-      [-0.32,0.04],  // heel back
-      [-0.25,0.18],  // heel bottom
-      [-0.06,0.20],  // arch
-      [0.22,0.22],   // sole
-      [0.52,0.22],   // ball
-      [0.78,0.18],   // toes underside
-      [0.92,0.09],   // toe tip
-      [0.90,-0.03],
-      [0.74,-0.09],  // top of toes
-      [0.48,-0.12],
-      [0.22,-0.18],  // instep
-      [0.06,-0.26],  // ankle front
-    ].map(([x,y])=>P(x,y));
-    let d = 'M '+nsF1(seq[0][0])+' '+nsF1(seq[0][1]);
-    const n=seq.length;
-    for (let i=0;i<n;i++){
-      const p0=seq[(i-1+n)%n], p1=seq[i], p2=seq[(i+1)%n], p3=seq[(i+2)%n];
-      const c1=[p1[0]+(p2[0]-p0[0])/6, p1[1]+(p2[1]-p0[1])/6];
-      const c2=[p2[0]-(p3[0]-p1[0])/6, p2[1]-(p3[1]-p1[1])/6];
-      d += ' C '+nsF1(c1[0])+' '+nsF1(c1[1])+' '+nsF1(c2[0])+' '+nsF1(c2[1])+' '+nsF1(p2[0])+' '+nsF1(p2[1]);
-    }
-    d += ' Z';
-        const toes = [[0.83,0.17,0.85,-0.05],[0.71,0.19,0.73,-0.08]].map(([a,b,c,e])=>{const p=P(a,b),q=P(c,e);return 'M '+nsF1(p[0])+' '+nsF1(p[1])+' Q '+nsF1((p[0]+q[0])/2)+' '+nsF1((p[1]+q[1])/2)+' '+nsF1(q[0])+' '+nsF1(q[1]);}).join(' ');
-    return {d, toes};
-  }
-  function nsHipPath(){
-    return 'M 420 474 C 420 444 580 444 580 474 C 584 504 578 530 560 540 C 542 549 518 542 500 532 C 482 542 458 549 440 540 C 422 530 416 504 420 474 Z';
-  }
-  const NS_HIP_WAIST = 'M 430 466 C 460 476 540 476 570 466';
-
-  const nsLegParts = (kind, angle, hip) => {
-    const S = nsSolve(kind, angle, hip);
-    const f = nsFootPath(S);
-    return { o: nsLegOutline(S), f: f.d, toes: f.toes };
+  // The legs are generated black-ink line-art illustrations (transparent PNGs in assets/novelty/).
+  // Each PNG was straightened so the hip pivot and the toe tip share one vertical axis, and the
+  // hip pivot is placed exactly at the dial centre (500, 500); rotating the <g> by the hand angle
+  // therefore points the toe tip straight at the matching position on the dial.
+  // Modest editorial fashion / ballet line drawing: outline legs only, no body.
+  const NS_IMG = {
+    // w, h: PNG pixel size; hip: pivot in PNG pixels; len: pivot->toe distance in PNG pixels; reach: toe distance in dial units
+    hour: { href: "assets/novelty/leg-hour.png",   w: 187, h: 999, hip: [83.81, 912.80], len: 900, reach: 292 },
+    min:  { href: "assets/novelty/leg-minute.png", w: 238, h: 1150, hip: [114.88, 1037.32], len: 1024, reach: 338 },
   };
   const novelty = {
     id: "novelty", name: "Novelty Split", kind: "analog", bg: "#a88fa8", readout: true,
@@ -1055,41 +895,28 @@
         const tx = svg("text", { x: f2(x), y: f2(y), "text-anchor": "middle", "dominant-baseline": "central", "font-family": "Inter, sans-serif", "font-weight": 600, "font-size": 55, fill: "#1a1a1a" }, s);
         tx.textContent = String(n);
       }
-      const legStyle = { fill: LEG, stroke: INK, "stroke-width": 10, "stroke-linejoin": "round", "stroke-linecap": "round" };
-      const fillOnly = { fill: LEG, stroke: "none" };
-      const toeStyle = { fill: "none", stroke: INK, "stroke-width": 5, "stroke-linecap": "round" };
-      const mkLeg = (id) => {
+      const mkLeg = (id, k) => {
+        const I = NS_IMG[k], sc = I.reach / I.len;
         const g = svg("g", { id }, s);
-        return {
-          o: svg("path", legStyle, g), f: svg("path", legStyle, g),
-          of: svg("path", fillOnly, g), ff: svg("path", fillOnly, g),
-          toes: svg("path", toeStyle, g),
-        };
+        const im = svg("image", {
+          x: f2(500 - I.hip[0] * sc), y: f2(500 - I.hip[1] * sc),
+          width: f2(I.w * sc), height: f2(I.h * sc),
+          preserveAspectRatio: "none",
+        }, g);
+        im.setAttribute("href", I.href);
+        im.setAttributeNS("http://www.w3.org/1999/xlink", "xlink:href", I.href);
+        return g;
       };
-      // hour leg behind, minute leg in front (its fill masks the back leg where they cross)
-      this.hourLeg = mkLeg("ns-hour-leg");
-      this.minLeg = mkLeg("ns-min-leg");
-      // modest hip / shorts silhouette anchoring both thighs, tilted slightly with the legs
-      this.hipG = svg("g", { id: "ns-hip" }, s);
-      svg("path", Object.assign({ d: nsHipPath() }, legStyle), this.hipG);
-      svg("path", { d: NS_HIP_WAIST, fill: "none", stroke: INK, "stroke-width": 6, "stroke-linecap": "round" }, this.hipG);
+      // hour leg behind, minute leg in front (its opaque fill covers the back leg where they cross)
+      this.hourG = mkLeg("ns-hour-leg", "hour");
+      this.minG = mkLeg("ns-min-leg", "min");
+      // modest minimalist line-art centre joint: a small rounded disc where both thigh tops overlap
+      svg("circle", { id: "ns-hip", cx: 500, cy: 500, r: 34, fill: LEG, stroke: INK, "stroke-width": 8 }, s);
     },
     update(t) {
       const sec = t.s + t.ms / 1000, min = t.m + sec / 60, hr = (t.h % 12) + min / 60;
-      const hAng = hr * 30, mAng = min * 6;
-      const setLeg = (L, P) => {
-        L.o.setAttribute("d", P.o); L.of.setAttribute("d", P.o);
-        L.f.setAttribute("d", P.f); L.ff.setAttribute("d", P.f);
-        L.toes.setAttribute("d", P.toes);
-      };
-      setLeg(this.hourLeg, nsLegParts("hour", hAng, [466, 506]));
-      setLeg(this.minLeg, nsLegParts("min", mAng, [534, 506]));
-      // subtle hip shift/tilt: follows the average direction of the two legs, gently
-      const uh = nsDir(hAng), um = nsDir(mAng);
-      const ax = uh[0] + um[0], ay = uh[1] + um[1];
-      const dx = 7 * Math.max(-1, Math.min(1, ax)), dy = 5 * Math.max(-1, Math.min(1, ay));
-      const tilt = 5 * Math.max(-1, Math.min(1, ax)) * (ay >= 0 ? 1 : -1) * Math.min(1, Math.hypot(ax, ay));
-      this.hipG.setAttribute("transform", "translate(" + f2(dx) + " " + f2(dy) + ") rotate(" + f2(tilt) + " 500 500)");
+      this.hourG.setAttribute("transform", "rotate(" + f2(hr * 30) + " 500 500)");
+      this.minG.setAttribute("transform", "rotate(" + f2(min * 6) + " 500 500)");
     },
   };
 
