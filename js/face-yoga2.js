@@ -1,21 +1,30 @@
-/* Face 14: Yoga 2 — Video State Graph + Tracked Virtual Ink
+/* Face 14: Yoga 2 — 12-Sector Video State Graph + Hand-Locked Virtual Ink
    Real AI-generated 480p studio video clips pinned to a single anchor frame at both ends,
-   playing hardware-accelerated behind frosted glass with dual-video seamless transitions
-   and build-time OpenCV hand-tracked virtual dry-erase marker ink. */
+   playing hardware-accelerated behind frosted glass with dual-video seamless transitions,
+   per-frame blue-rag & marker-hand tracking, position-driven erase/draw, and smooth
+   zoom+pan spatial alignment so her filmed hand meets the clock ink. */
 (function () {
   const R_BEZEL = 482;
   const R_GLASS = 446;
+  const BASE_PAD = 18;
+  const BASE_WH = (R_GLASS + BASE_PAD) * 2; // 928
   const DEG = Math.PI / 180;
   const H_LEN = 250;
   const M_LEN = 368;
 
   const SECTOR_CLIPS = [
-    "sector-12", // mins 55..04
-    "sector-02", // mins 05..14
-    "sector-04", // mins 15..24
-    "sector-06", // mins 25..34
-    "sector-08", // mins 35..44
-    "sector-10", // mins 45..54
+    "sector-12", // mins 58..02 (0 deg)
+    "sector-01", // mins 03..07 (30 deg)
+    "sector-02", // mins 08..12 (60 deg)
+    "sector-03", // mins 13..17 (90 deg)
+    "sector-04", // mins 18..22 (120 deg)
+    "sector-05", // mins 23..27 (150 deg)
+    "sector-06", // mins 28..32 (180 deg)
+    "sector-07", // mins 33..37 (210 deg)
+    "sector-08", // mins 38..42 (240 deg)
+    "sector-09", // mins 43..47 (270 deg)
+    "sector-10", // mins 48..52 (300 deg)
+    "sector-11", // mins 53..57 (330 deg)
   ];
   const IDLE_CLIPS = [
     "idle-yoga-1",
@@ -28,6 +37,7 @@
   const IDLE_PERIOD = 7.2; // serene 0.66x playback for yoga & sitting loops
   const DRAW_START = 48.0;
   const DRAW_END = 59.5;
+  const ACTIVE_ZOOM = 1.14; // +14% zoom during wipe/draw -> 83px safe pan margin
 
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
   const lerp = (a, b, t) => a + (b - a) * t;
@@ -66,7 +76,7 @@
             if (buf) blobUrls[name] = URL.createObjectURL(new Blob([buf], { type: "video/mp4" }));
           })
           .catch(() => {})
-          .finally(() => setTimeout(next, 60));
+          .finally(() => setTimeout(next, 50));
       };
       next();
     }, 900);
@@ -78,30 +88,261 @@
 
   function getTrack(name) {
     if (tracksData && tracksData[name]) return tracksData[name];
-    return { duration: DEFAULT_DUR, wipe: [0.9, 2.3], draw: [2.5, 4.2], points: [] };
+    return { duration: DEFAULT_DUR, wipe: [0.7, 2.2], draw: [2.5, 4.3], points: [] };
   }
 
-  function sampleTrackPoint(track, tClip) {
+  // Sample per-frame tracked rag (rx, ry) and marker hand (mx, my) at clip time tClip
+  function sampleTrackHands(track, tClip) {
     const pts = track && track.points;
-    if (!pts || !pts.length) return { x: 0.5, y: 0.5 };
-    if (tClip <= pts[0][0]) return { x: pts[0][1], y: pts[0][2] };
+    if (!pts || !pts.length) return { rx: 0.5, ry: 0.5, mx: 0.5, my: 0.5 };
+    if (tClip <= pts[0][0]) {
+      const p = pts[0];
+      return { rx: p[1], ry: p[2], mx: p[3] != null ? p[3] : p[1], my: p[4] != null ? p[4] : p[2] };
+    }
     const last = pts[pts.length - 1];
-    if (tClip >= last[0]) return { x: last[1], y: last[2] };
+    if (tClip >= last[0]) {
+      return { rx: last[1], ry: last[2], mx: last[3] != null ? last[3] : last[1], my: last[4] != null ? last[4] : last[2] };
+    }
     for (let i = 1; i < pts.length; i++) {
       if (pts[i][0] >= tClip) {
         const a = pts[i - 1], b = pts[i];
         const f = (tClip - a[0]) / Math.max(0.001, b[0] - a[0]);
-        return { x: lerp(a[1], b[1], f), y: lerp(a[2], b[2], f) };
+        const amx = a[3] != null ? a[3] : a[1];
+        const amy = a[4] != null ? a[4] : a[2];
+        const bmx = b[3] != null ? b[3] : b[1];
+        const bmy = b[4] != null ? b[4] : b[2];
+        return {
+          rx: lerp(a[1], b[1], f),
+          ry: lerp(a[2], b[2], f),
+          mx: lerp(amx, bmx, f),
+          my: lerp(amy, bmy, f),
+        };
       }
     }
-    return { x: 0.5, y: 0.5 };
+    return { rx: 0.5, ry: 0.5, mx: 0.5, my: 0.5 };
+  }
+
+  /* ======================== POSITION-DRIVEN STROKE INTEGRATION ======================== */
+  // Deterministically integrates the tracked hand's actual physical movement along [t0, t1]
+  // projected onto the clock hand ray (angleDeg), returning swept progress in [0, 1] at tCur
+  // plus whether the filmed stroke runs inward (tip->center) or outward (center->tip).
+  function computeHandStrokeProgress(track, t0, t1, tCur, which, angleDeg) {
+    if (tCur <= t0) return { prog: 0, tipToCenter: which === "rag" };
+    if (tCur >= t1) return { prog: 1, tipToCenter: which === "rag" };
+
+    const pts = track && track.points;
+    if (!pts || pts.length < 3) {
+      const lin = clamp((tCur - t0) / Math.max(0.05, t1 - t0), 0, 1);
+      return { prog: easeInOut(lin), tipToCenter: which === "rag" };
+    }
+
+    const rad = (angleDeg - 90) * DEG;
+    const vx = Math.cos(rad);
+    const vy = Math.sin(rad);
+    const ix = which === "rag" ? 1 : 3;
+    const iy = which === "rag" ? 2 : 4;
+
+    // Sample uniformly across [t0, t1] so arc-length & radial projection are exact and deterministic
+    const N = 24;
+    let totalArc = 0;
+    let curArc = 0;
+    let prevX = null, prevY = null;
+    let startProj = 0, endProj = 0;
+    let minProj = 1e9, maxProj = -1e9;
+    let curProj = 0;
+
+    for (let k = 0; k <= N; k++) {
+      const tk = t0 + ((t1 - t0) * k) / N;
+      const h = sampleTrackHands(track, tk);
+      const hx = ix === 1 ? h.rx : h.mx;
+      const hy = iy === 2 ? h.ry : h.my;
+      const proj = (hx - 0.5) * vx + (hy - 0.5) * vy;
+
+      if (k === 0) startProj = proj;
+      if (k === N) endProj = proj;
+      if (proj < minProj) minProj = proj;
+      if (proj > maxProj) maxProj = proj;
+
+      if (prevX !== null) {
+        const step = Math.hypot(hx - prevX, hy - prevY);
+        // Weight motion along the hand axis + lateral sweep
+        totalArc += step;
+        if (tk <= tCur) {
+          curArc = totalArc;
+        } else if (tk - (t1 - t0) / N < tCur) {
+          const frac = clamp((tCur - (tk - (t1 - t0) / N)) / Math.max(0.001, (t1 - t0) / N), 0, 1);
+          curArc = totalArc - step * (1 - frac);
+        }
+      }
+      prevX = hx;
+      prevY = hy;
+    }
+
+    const hNow = sampleTrackHands(track, tCur);
+    const curX = ix === 1 ? hNow.rx : hNow.mx;
+    const curY = iy === 2 ? hNow.ry : hNow.my;
+    curProj = (curX - 0.5) * vx + (curY - 0.5) * vy;
+
+    // Arc-length progress driven purely by her actual physical hand speed (pauses when hand pauses!)
+    const arcProg = totalArc > 0.02
+      ? clamp(curArc / totalArc, 0, 1)
+      : easeInOut((tCur - t0) / Math.max(0.05, t1 - t0));
+
+    // Radial projection progress along the minute hand ray
+    const projSpan = maxProj - minProj;
+    let tipToCenter = which === "rag";
+    if (which === "rag" && projSpan > 0.08) {
+      // If rag starts further out than it ends, she wipes tip->center; otherwise center->tip
+      tipToCenter = startProj >= endProj - 0.02;
+    }
+
+    // Blend 75% actual hand arc-length sweep + 25% radial reach progress, monotonic via swept max
+    let radProg = arcProg;
+    if (projSpan > 0.08) {
+      radProg = tipToCenter
+        ? clamp((maxProj - curProj) / projSpan, 0, 1)
+        : clamp((curProj - minProj) / projSpan, 0, 1);
+    }
+
+    const prog = clamp(arcProg * 0.78 + radProg * 0.22, 0, 1);
+    return { prog, tipToCenter };
   }
 
   /* ======================== DETERMINISTIC STATE GRAPH PLANNER ======================== */
   function sectorForMinute(m) {
-    // 55..04 -> 0 (12), 05..14 -> 1 (02), 15..24 -> 2 (04), 25..34 -> 3 (06), 35..44 -> 4 (08), 45..54 -> 5 (10)
-    const idx = Math.floor(((m + 5) % 60) / 10);
+    // 12 sectors, 5 minutes (30 deg) each -> max +/-15 deg from exact minute hand!
+    const idx = Math.floor(((m + 2.5) % 60) / 5) % 12;
     return SECTOR_CLIPS[idx] || "sector-12";
+  }
+
+  // Compute hand-locked ink state + zoom/pan alignment for a given video timestamp tVid
+  function computeDrawState(plan, tVid) {
+    const track = getTrack(plan.clip);
+    const [w0, w1] = track.wipe || [0.7, 2.2];
+    const [d0, d1] = track.draw || [2.5, 4.3];
+    const { mAngleCur, mAngleNext, hAngleCur, hAngleNext, totalMin } = plan;
+
+    let minHand = null;
+    let smudge = null;
+    let contactTip = null;
+    let hourAngle = hAngleCur;
+    let alignTarget = null;
+    let alignHand = null;
+    let alignStrength = 0;
+
+    // Per-sector steady target zoom: horizontal sectors (3/9) zoom slightly closer (1.58x)
+    // so her shoulder-height reach meets the center-height 3:00/9:00 clock hands cleanly with zero edge clipping.
+    const sectorDeg = track.deg != null ? track.deg : (mAngleNext % 360);
+    const horizFactor = Math.abs(Math.sin(sectorDeg * DEG)); // 0 at 12/6, 1 at 3/9
+    const targetZoom = lerp(1.22, 1.58, horizFactor * horizFactor);
+
+    // Smooth zoom envelope: ramps in 0.38s before wipe, holds steady through draw, eases back to 1.0 by anchor end
+    const envIn = easeInOut((tVid - (w0 - 0.38)) / 0.38);
+    const envOut = 1 - easeInOut((tVid - (d1 + 0.04)) / 0.38);
+    const zoomEnv = clamp(Math.min(envIn, envOut), 0, 1);
+    const zoom = lerp(1.0, targetZoom, zoomEnv);
+
+    const hands = sampleTrackHands(track, tVid);
+
+    if (tVid < w0) {
+      minHand = { angle: mAngleCur, seed: totalMin * 1.37, uStart: 0, uEnd: 1 };
+      // Gentle pre-align toward rag start point
+      const pre = easeInOut((tVid - (w0 - 0.32)) / 0.32);
+      if (pre > 0.01) {
+        const st = computeHandStrokeProgress(track, w0, w1, w0 + 0.01, "rag", mAngleCur);
+        alignTarget = handPoint(mAngleCur, st.tipToCenter ? 0.92 : 0.12, M_LEN, totalMin * 1.37);
+        alignHand = { x: hands.rx, y: hands.ry };
+        alignStrength = pre * 0.85;
+      }
+    } else if (tVid <= w1) {
+      const st = computeHandStrokeProgress(track, w0, w1, tVid, "rag", mAngleCur);
+      const wp = st.prog;
+      const edgeU = st.tipToCenter ? Math.max(0, 1 - wp) : Math.min(1, wp);
+      minHand = st.tipToCenter
+        ? { angle: mAngleCur, seed: totalMin * 1.37, uStart: 0, uEnd: edgeU }
+        : { angle: mAngleCur, seed: totalMin * 1.37, uStart: edgeU, uEnd: 1 };
+
+      const edgePt = handPoint(mAngleCur, edgeU, M_LEN, totalMin * 1.37);
+      smudge = {
+        angle: mAngleCur,
+        seed: totalMin * 1.37,
+        len: M_LEN,
+        edgeU,
+        tipToCenter: st.tipToCenter,
+        alpha: Math.sin(clamp(wp, 0.05, 0.95) * Math.PI) * 0.92,
+      };
+      alignTarget = edgePt;
+      alignHand = { x: hands.rx, y: hands.ry };
+      alignStrength = 1.0;
+    } else if (tVid < d0) {
+      const gap = Math.max(0.12, d0 - w1);
+      const gFrac = clamp((tVid - w1) / gap, 0, 1);
+      smudge = {
+        angle: mAngleCur,
+        seed: totalMin * 1.37,
+        len: M_LEN,
+        edgeU: 0,
+        tipToCenter: true,
+        alpha: (1 - gFrac) * 0.32,
+      };
+      // Smoothly transition pan from wipe end toward draw start
+      const startPt = handPoint(mAngleNext, 0.08, M_LEN, (totalMin + 1) * 1.37);
+      alignTarget = startPt;
+      alignHand = { x: hands.mx, y: hands.my };
+      alignStrength = easeInOut(gFrac) * 0.85;
+    } else if (tVid <= d1) {
+      const st = computeHandStrokeProgress(track, d0, d1, tVid, "marker", mAngleNext);
+      const dp = st.prog;
+      minHand = { angle: mAngleNext, seed: (totalMin + 1) * 1.37, uStart: 0, uEnd: dp };
+      hourAngle = lerp(hAngleCur, hAngleNext, dp);
+      const tipPt = handPoint(mAngleNext, dp, M_LEN, (totalMin + 1) * 1.37);
+      contactTip = { x: tipPt.x, y: tipPt.y, alpha: Math.sin(clamp(dp, 0.04, 0.96) * Math.PI) };
+      alignTarget = tipPt;
+      alignHand = { x: hands.mx, y: hands.my };
+      alignStrength = 1.0;
+    } else {
+      minHand = { angle: mAngleNext, seed: (totalMin + 1) * 1.37, uStart: 0, uEnd: 1 };
+      hourAngle = hAngleNext;
+      // Smoothly release pan back to (0, 0) as she returns to anchor
+      const post = 1 - easeInOut((tVid - d1) / 0.38);
+      if (post > 0.01) {
+        alignTarget = handPoint(mAngleNext, 0.95, M_LEN, (totalMin + 1) * 1.37);
+        alignHand = { x: hands.mx, y: hands.my };
+        alignStrength = post * 0.85;
+      }
+    }
+
+    // Compute safe pan (panX, panY) that brings her filmed hand directly onto alignTarget
+    let panX = 0, panY = 0;
+    if (alignTarget && alignHand && alignStrength > 0.005) {
+      const drawnWH = BASE_WH * zoom;
+      const baseHandX = 500 + (alignHand.x - 0.5) * drawnWH;
+      const baseHandY = 500 + (alignHand.y - 0.5) * drawnWH;
+      const rawPanX = (alignTarget.x - baseHandX) * alignStrength;
+      const rawPanY = (alignTarget.y - baseHandY) * alignStrength;
+
+      // Exact safe margin so video edges can NEVER enter the circular R_GLASS clip
+      const safeMargin = Math.max(0, drawnWH * 0.5 - R_GLASS - 4);
+      const dist = Math.hypot(rawPanX, rawPanY);
+      if (dist > safeMargin && dist > 0.001) {
+        const s = safeMargin / dist;
+        panX = rawPanX * s;
+        panY = rawPanY * s;
+      } else {
+        panX = rawPanX;
+        panY = rawPanY;
+      }
+    }
+
+    return {
+      hourHand: { angle: hourAngle, seed: (plan.hour * 7 + 3) * 1.13, uStart: 0, uEnd: 1 },
+      minHand,
+      smudge,
+      contactTip,
+      panX,
+      panY,
+      zoom,
+    };
   }
 
   function planForTime(t) {
@@ -121,43 +362,6 @@
       const span = DRAW_END - DRAW_START;
       const u = clamp((sec - DRAW_START) / span, 0, 1);
       const tClip = u * dur;
-      const [w0, w1] = track.wipe || [0.9, 2.3];
-      const [d0, d1] = track.draw || [2.5, 4.2];
-
-      let minHand = null;
-      let smudge = null;
-      let hourAngle = hAngleCur;
-      let drawTipU = -1;
-
-      if (tClip < w0) {
-        minHand = { angle: mAngleCur, seed: totalMin * 1.37, uStart: 0, uEnd: 1 };
-      } else if (tClip <= w1) {
-        const wp = easeInOut((tClip - w0) / Math.max(0.1, w1 - w0));
-        minHand = { angle: mAngleCur, seed: totalMin * 1.37, uStart: 0, uEnd: Math.max(0, 1 - wp) };
-        smudge = { angle: mAngleCur, seed: totalMin * 1.37, len: M_LEN, prog: wp, alpha: Math.sin(wp * Math.PI) * 0.9 };
-      } else if (tClip < d0) {
-        const fade = clamp(1 - (tClip - w1) / Math.max(0.15, d0 - w1), 0, 1);
-        smudge = { angle: mAngleCur, seed: totalMin * 1.37, len: M_LEN, prog: 1, alpha: fade * 0.35 };
-      } else if (tClip <= d1) {
-        const dp = easeInOut((tClip - d0) / Math.max(0.1, d1 - d0));
-        minHand = { angle: mAngleNext, seed: (totalMin + 1) * 1.37, uStart: 0, uEnd: dp };
-        hourAngle = lerp(hAngleCur, hAngleNext, dp);
-        drawTipU = dp;
-      } else {
-        minHand = { angle: mAngleNext, seed: (totalMin + 1) * 1.37, uStart: 0, uEnd: 1 };
-        hourAngle = hAngleNext;
-      }
-
-      // Subtle 1.5-2% camera pan nudge so tracked hand tip visually tracks the drawn stroke
-      let panX = 0, panY = 0;
-      if (drawTipU >= 0) {
-        const hp = sampleTrackPoint(track, tClip);
-        const nib = handPoint(mAngleNext, drawTipU, M_LEN, (totalMin + 1) * 1.37);
-        const targetNx = nib.x / 1000;
-        const targetNy = nib.y / 1000;
-        panX = clamp((targetNx - hp.x) * 42, -16, 16);
-        panY = clamp((targetNy - hp.y) * 42, -16, 16);
-      }
 
       return {
         mode: "draw",
@@ -165,17 +369,17 @@
         tClip,
         dur,
         rate: dur / span,
-        hourHand: { angle: hourAngle, seed: (t.h * 7 + 3) * 1.13, uStart: 0, uEnd: 1 },
-        minHand,
-        smudge,
-        panX,
-        panY,
+        hour: t.h,
+        totalMin,
+        mAngleCur,
+        mAngleNext,
+        hAngleCur,
+        hAngleNext,
         dayHour,
       };
     }
 
     if (sec >= DRAW_END) {
-      // Settled on anchor with newly drawn minute hand
       const clip = IDLE_CLIPS[totalMin % IDLE_CLIPS.length];
       return {
         mode: "settle",
@@ -186,14 +390,15 @@
         hourHand: { angle: hAngleNext, seed: (t.h * 7 + 3) * 1.13, uStart: 0, uEnd: 1 },
         minHand: { angle: mAngleNext, seed: (totalMin + 1) * 1.37, uStart: 0, uEnd: 1 },
         smudge: null,
+        contactTip: null,
         panX: 0,
         panY: 0,
+        zoom: 1.0,
         dayHour,
       };
     }
 
-    // Idle window (0 .. 48s): deterministic minute-based rotation through yoga / sit / relax clips
-    const block = Math.floor(sec / 24); // switch idle theme gently halfway through the minute
+    const block = Math.floor(sec / 24);
     const clip = IDLE_CLIPS[(totalMin + block) % IDLE_CLIPS.length];
     const dur = DEFAULT_DUR;
     const cyclePos = (sec % IDLE_PERIOD) / IDLE_PERIOD;
@@ -208,124 +413,146 @@
       hourHand: { angle: hAngleCur, seed: (t.h * 7 + 3) * 1.13, uStart: 0, uEnd: 1 },
       minHand: { angle: mAngleCur, seed: totalMin * 1.37, uStart: 0, uEnd: 1 },
       smudge: null,
+      contactTip: null,
       panX: 0,
       panY: 0,
+      zoom: 1.0,
       dayHour,
     };
   }
 
-  /* ======================== HAND-DRAWN MARKER GEOMETRY ======================== */
+  /* ======================== VIRTUAL DRY-ERASE MARKER INK ======================== */
   function handPoint(angleDeg, u, len, seed) {
-    const rad = (angleDeg - 90) * DEG;
-    const dx = Math.cos(rad);
-    const dy = Math.sin(rad);
-    const px = -dy;
-    const py = dx;
-    const dist = u * len;
-    const wob = (Math.sin(u * 9.5 + seed) * 1.9 + Math.sin(u * 19.3 + seed * 1.7) * 0.8) * Math.sin(u * Math.PI);
-    return {
-      x: 500 + dx * dist + px * wob,
-      y: 500 + dy * dist + py * wob,
-      dx, dy, px, py,
-    };
+    const a = (angleDeg - 90) * DEG;
+    const ux = Math.cos(a), uy = Math.sin(a);
+    const px = -uy, py = ux;
+    const r = u * len;
+    const wob =
+      Math.sin(u * 13.7 + seed * 1.7) * 1.55 +
+      Math.sin(u * 29.3 + seed * 3.1) * 0.72 +
+      Math.cos(u * 7.1 - seed) * 0.85;
+    return { x: 500 + ux * r + px * wob, y: 500 + uy * r + py * wob };
   }
 
-  function drawMarkerHand(ctx, hand, len, baseWidth) {
-    if (!hand || hand.uEnd <= hand.uStart + 0.005) return;
-    const u0 = hand.uStart;
-    const u1 = hand.uEnd;
+  function drawMarkerHand(ctx, spec, len, width) {
+    if (!spec) return;
+    const u0 = clamp(spec.uStart, 0, 1);
+    const u1 = clamp(spec.uEnd, 0, 1);
+    if (u1 - u0 < 0.012) return;
+
     const steps = Math.max(8, Math.round((u1 - u0) * 32));
     const pts = [];
     for (let i = 0; i <= steps; i++) {
-      const u = lerp(u0, u1, i / steps);
-      pts.push(handPoint(hand.angle, u, len, hand.seed));
+      const u = u0 + ((u1 - u0) * i) / steps;
+      pts.push(handPoint(spec.angle, u, len, spec.seed));
     }
 
-    const leftPts = [];
-    const rightPts = [];
-    for (let i = 0; i < pts.length; i++) {
-      const p = pts[i];
-      const u = lerp(u0, u1, i / steps);
-      const w = baseWidth * (0.52 - 0.07 * u + 0.025 * Math.sin(u * 10 + hand.seed));
-      leftPts.push({ x: p.x + p.px * w, y: p.y + p.py * w });
-      rightPts.push({ x: p.x - p.px * w, y: p.y - p.py * w });
-    }
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
 
-    const traceStroke = () => {
+    // Soft glass drop shadow
+    ctx.strokeStyle = "rgba(18, 22, 30, 0.16)";
+    ctx.lineWidth = width + 4.5;
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x + 2, pts[0].y + 2.5);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x + 2, pts[i].y + 2.5);
+    ctx.stroke();
+
+    // Main dry-erase black ink
+    ctx.strokeStyle = "rgba(22, 26, 33, 0.94)";
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.stroke();
+
+    // Felt-tip streaky core
+    ctx.strokeStyle = "rgba(62, 68, 78, 0.28)";
+    ctx.lineWidth = Math.max(3, width * 0.44);
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x - 1, pts[0].y - 1);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x - 1, pts[i].y - 1);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  function drawSmudge(ctx, smudge, scale) {
+    if (!smudge || smudge.alpha <= 0.01) return;
+    const p = handPoint(smudge.angle, smudge.edgeU, smudge.len, smudge.seed);
+    ctx.save();
+    ctx.filter = "blur(" + (7.5 * scale).toFixed(2) + "px)";
+
+    // Wipe haze right at the rag's contact point on the erasing edge
+    const g = ctx.createRadialGradient(p.x, p.y, 4, p.x, p.y, 46);
+    g.addColorStop(0, "rgba(70, 78, 92, " + (smudge.alpha * 0.34).toFixed(3) + ")");
+    g.addColorStop(0.55, "rgba(180, 195, 215, " + (smudge.alpha * 0.16).toFixed(3) + ")");
+    g.addColorStop(1, "rgba(70, 78, 92, 0)");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 46, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Faint wiped trail behind the rag
+    const trailStart = smudge.tipToCenter ? smudge.edgeU : 0;
+    const trailEnd = smudge.tipToCenter ? 1 : smudge.edgeU;
+    if (trailEnd - trailStart > 0.04) {
+      const pA = handPoint(smudge.angle, trailStart, smudge.len, smudge.seed);
+      const pB = handPoint(smudge.angle, trailEnd, smudge.len, smudge.seed);
+      ctx.strokeStyle = "rgba(55, 62, 74, " + (smudge.alpha * 0.16).toFixed(3) + ")";
+      ctx.lineWidth = 28;
+      ctx.lineCap = "round";
       ctx.beginPath();
-      ctx.moveTo(leftPts[0].x, leftPts[0].y);
-      for (let i = 1; i < leftPts.length; i++) ctx.lineTo(leftPts[i].x, leftPts[i].y);
-      const tip = pts[pts.length - 1];
-      ctx.lineTo(tip.x + tip.dx * 3, tip.y + tip.dy * 3);
-      for (let i = rightPts.length - 1; i >= 0; i--) ctx.lineTo(rightPts[i].x, rightPts[i].y);
-      ctx.closePath();
-    };
-
-    ctx.save();
-    ctx.translate(2.5, 3.2);
-    traceStroke();
-    ctx.fillStyle = "rgba(18, 22, 30, 0.16)";
-    ctx.fill();
-    ctx.restore();
-
-    traceStroke();
-    ctx.fillStyle = "#161920";
-    ctx.fill();
-
-    ctx.save();
-    ctx.strokeStyle = "rgba(56, 62, 74, 0.32)";
-    ctx.lineWidth = Math.max(2, baseWidth * 0.18);
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    for (let i = 0; i < pts.length; i++) {
-      const p = pts[i];
-      if (i === 0) ctx.moveTo(p.x, p.y);
-      else ctx.lineTo(p.x, p.y);
+      ctx.moveTo(pA.x, pA.y);
+      ctx.lineTo(pB.x, pB.y);
+      ctx.stroke();
     }
-    ctx.stroke();
     ctx.restore();
   }
 
-  function drawSmudge(ctx, sm, scale) {
-    if (!sm || sm.alpha <= 0.01) return;
-    const uStart = Math.max(0, 1 - sm.prog);
-    const p0 = handPoint(sm.angle, uStart, sm.len, sm.seed);
-    const p1 = handPoint(sm.angle, 1.0, sm.len, sm.seed);
+  function drawContactTip(ctx, tip) {
+    if (!tip || tip.alpha <= 0.02) return;
     ctx.save();
-    ctx.filter = "blur(" + (7.5 * scale).toFixed(1) + "px)";
-    ctx.strokeStyle = "rgba(38, 44, 54, " + (sm.alpha * 0.22).toFixed(3) + ")";
-    ctx.lineWidth = 44;
-    ctx.lineCap = "round";
+    const g = ctx.createRadialGradient(tip.x, tip.y, 2, tip.x, tip.y, 20);
+    g.addColorStop(0, "rgba(18, 22, 30, " + (tip.alpha * 0.38).toFixed(3) + ")");
+    g.addColorStop(1, "rgba(18, 22, 30, 0)");
+    ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.moveTo(p0.x, p0.y);
-    ctx.lineTo(p1.x, p1.y);
-    ctx.stroke();
+    ctx.arc(tip.x, tip.y, 20, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
   }
 
-  /* ======================== AMBIENT LIGHTING & CACHED TEXTURES ======================== */
-  function ambientTintForHour(h) {
-    if (h >= 5.5 && h < 8.5) return { fill: "rgba(255, 198, 152, 0.10)", night: 0 };
-    if (h >= 8.5 && h < 16.5) return { fill: "rgba(248, 250, 255, 0.03)", night: 0 };
-    if (h >= 16.5 && h < 19.5) return { fill: "rgba(255, 174, 110, 0.13)", night: 0.05 };
-    return { fill: "rgba(28, 38, 64, 0.22)", night: 0.28 };
+  /* ======================== AMBIENT TIME-OF-DAY TINT ======================== */
+  function ambientTintForHour(dayHour) {
+    const h = ((dayHour % 24) + 24) % 24;
+    if (h >= 8 && h <= 16.5) return { fill: "rgba(255, 255, 255, 0)", night: 0 };
+    if (h > 5.5 && h < 8) {
+      const f = Math.sin(((h - 5.5) / 2.5) * Math.PI);
+      return { fill: "rgba(255, 198, 138, " + (f * 0.14).toFixed(3) + ")", night: (1 - (h - 5.5) / 2.5) * 0.25 };
+    }
+    if (h > 16.5 && h < 19.5) {
+      const f = Math.sin(((h - 16.5) / 3.0) * Math.PI);
+      return { fill: "rgba(255, 162, 102, " + (f * 0.18).toFixed(3) + ")", night: ((h - 16.5) / 3.0) * 0.35 };
+    }
+    return { fill: "rgba(24, 34, 58, 0.22)", night: 0.45 };
   }
 
+  /* ======================== CACHED FROSTED GRAIN & 3D BEZEL ======================== */
   function buildGrainCanvas(size) {
     const c = document.createElement("canvas");
-    c.width = size;
-    c.height = size;
+    const dim = Math.min(256, Math.max(128, Math.round(size * 0.35)));
+    c.width = dim;
+    c.height = dim;
     const g = c.getContext("2d");
-    const img = g.createImageData(size, size);
+    const img = g.createImageData(dim, dim);
     const d = img.data;
-    let seed = 246813;
+    let s = 1337;
     for (let i = 0; i < d.length; i += 4) {
-      seed = (seed * 1664525 + 1013904223) >>> 0;
-      const v = seed >>> 24;
-      d[i] = v;
-      d[i + 1] = v;
-      d[i + 2] = v;
-      d[i + 3] = 24;
+      s = (s * 16807) % 2147483647;
+      const v = (s & 255);
+      d[i] = v; d[i + 1] = v; d[i + 2] = v; d[i + 3] = 16;
     }
     g.putImageData(img, 0, 0);
     return c;
@@ -336,17 +563,29 @@
     c.width = size;
     c.height = size;
     const ctx = c.getContext("2d");
-    const s = size / 1000;
-    ctx.scale(s, s);
+    const scale = size / 1000;
+    ctx.save();
+    ctx.scale(scale, scale);
 
     ctx.save();
+    ctx.shadowColor = "rgba(0, 0, 0, 0.55)";
+    ctx.shadowBlur = 24;
+    ctx.shadowOffsetY = 10;
     ctx.beginPath();
     ctx.arc(500, 500, R_BEZEL, 0, Math.PI * 2);
     ctx.arc(500, 500, R_GLASS, 0, Math.PI * 2, true);
-    const bezelGrad = ctx.createLinearGradient(120, 90, 880, 910);
-    bezelGrad.addColorStop(0, "#cfd5df");
-    bezelGrad.addColorStop(0.28, "#8c94a3");
-    bezelGrad.addColorStop(0.55, "#464c58");
+    ctx.fillStyle = "#5a606c";
+    ctx.fill("evenodd");
+    ctx.restore();
+
+    ctx.beginPath();
+    ctx.arc(500, 500, R_BEZEL, 0, Math.PI * 2);
+    ctx.arc(500, 500, R_GLASS, 0, Math.PI * 2, true);
+    const bezelGrad = ctx.createLinearGradient(160, 120, 840, 880);
+    bezelGrad.addColorStop(0, "#eef1f6");
+    bezelGrad.addColorStop(0.2, "#b8bfcb");
+    bezelGrad.addColorStop(0.45, "#59606e");
+    bezelGrad.addColorStop(0.65, "#cfd4de");
     bezelGrad.addColorStop(0.82, "#788090");
     bezelGrad.addColorStop(1, "#2a2f3a");
     ctx.fillStyle = bezelGrad;
@@ -413,15 +652,17 @@
     v.style.cssText = "position:absolute;width:2px;height:2px;opacity:0.001;pointer-events:none;left:0;top:0;";
     if (host) host.appendChild(v);
     const slot = { el: v, clip: null, pendingSeek: null };
-    v.addEventListener("loadedmetadata", () => {
-      if (slot.pendingSeek != null) {
+    const applyPendingSeek = () => {
+      if (slot.pendingSeek != null && v.readyState >= 1) {
         const target = clamp(slot.pendingSeek, 0, Math.max(0.01, (v.duration || DEFAULT_DUR) - 0.03));
         slot.pendingSeek = null;
         try { v.currentTime = target; } catch (e) {}
       }
-    });
+    };
+    v.addEventListener("loadedmetadata", applyPendingSeek);
+    v.addEventListener("loadeddata", () => { applyPendingSeek(); onSeeked(); });
+    v.addEventListener("canplay", () => { applyPendingSeek(); onSeeked(); });
     v.addEventListener("seeked", onSeeked);
-    v.addEventListener("loadeddata", onSeeked);
     return slot;
   }
 
@@ -489,23 +730,23 @@
       this.lastWallMs = nowWall;
       this.lastSimSec = simSec;
 
-      // Detect paused, scrubbed, or high-speed fast-forward (>2.5x)
       const isPaused = Math.abs(dtSim) < 0.0005;
       const isScrubbed = Math.abs(dtSim) > 0.45 && Math.abs(dtSim) < 86000;
       const simSpeed = dtWall > 0.001 ? dtSim / dtWall : 1;
       const isLivePace = !isPaused && !isScrubbed && simSpeed > 0.3 && simSpeed < 2.5;
+      this.isLivePace = isLivePace;
 
       let active = this.slots[this.activeIdx];
       if (active.clip !== plan.clip) {
-        // Swap to standby slot for smooth 220ms anchor crossfade
         this.prevIdx = this.activeIdx;
         this.activeIdx = 1 - this.activeIdx;
         active = this.slots[this.activeIdx];
         active.clip = plan.clip;
+        active.pendingSeek = plan.tClip;
         active.el.src = clipSrc(plan.clip);
         active.el.load();
-        active.pendingSeek = plan.tClip;
         this.xfadeStart = nowWall;
+        return; // wait for loadedmetadata/loadeddata of the NEW clip before seeking
       }
 
       const v = active.el;
@@ -516,19 +757,19 @@
           try { v.currentTime = target; } catch (e) {}
         } else if (!isLivePace) {
           if (!v.paused) { try { v.pause(); } catch (e) {} }
-          if (!v.seeking && Math.abs(v.currentTime - target) > 0.04) {
+          if (!v.seeking && Math.abs(v.currentTime - target) > 0.03) {
             try { v.currentTime = target; } catch (e) {}
           }
         } else {
           const desiredRate = clamp(plan.rate * simSpeed, 0.25, 2.0);
-          if (Math.abs(v.playbackRate - desiredRate) > 0.04) {
+          if (Math.abs(v.playbackRate - desiredRate) > 0.03) {
             try { v.playbackRate = desiredRate; } catch (e) {}
           }
           if (v.paused) {
             const p = v.play();
             if (p && p.catch) p.catch(() => {});
           }
-          if (!v.seeking && Math.abs(v.currentTime - target) > 0.38) {
+          if (!v.seeking && Math.abs(v.currentTime - target) > 0.22) {
             try { v.currentTime = target; } catch (e) {}
           }
         }
@@ -537,15 +778,13 @@
       }
     },
 
-    drawVideoSource(ctx, src, panX, panY, alpha) {
+    drawVideoSource(ctx, src, panX, panY, zoom, alpha) {
       if (alpha <= 0.005) return;
       ctx.save();
       ctx.globalAlpha = alpha;
-      // Slight 3% overscan so subtle pan nudge never reveals edges inside circular glass
-      const pad = 18;
-      const x = 500 - R_GLASS - pad + panX;
-      const y = 500 - R_GLASS - pad + panY;
-      const wh = (R_GLASS + pad) * 2;
+      const wh = BASE_WH * (zoom || 1);
+      const x = 500 - wh * 0.5 + panX;
+      const y = 500 - wh * 0.5 + panY;
       ctx.drawImage(src, x, y, wh, wh);
       ctx.restore();
     },
@@ -560,6 +799,24 @@
       const active = this.slots[this.activeIdx];
       const prev = this.slots[this.prevIdx];
 
+      const activeReady = active.el.readyState >= 2;
+      const prevReady = prev.el.readyState >= 2 && prev.clip != null;
+
+      // Lock ink & pan to the ACTUAL displayed video timestamp whenever active sector clip is ready!
+      let drawState;
+      if (plan.mode === "draw") {
+        let tVid = plan.tClip;
+        if (activeReady && active.clip === plan.clip && !active.el.seeking) {
+          const cur = active.el.currentTime;
+          if (Math.abs(cur - plan.tClip) < 0.75) {
+            tVid = cur;
+          }
+        }
+        drawState = computeDrawState(plan, tVid);
+      } else {
+        drawState = plan;
+      }
+
       ctx.clearRect(0, 0, size, size);
 
       // ---- LAYER 1: Circular Frosted Glass Clip + Real AI Video State Graph ----
@@ -569,28 +826,25 @@
       ctx.arc(500, 500, R_GLASS, 0, Math.PI * 2);
       ctx.clip();
 
-      // Neutral studio backdrop fallback before first frame decodes
       ctx.fillStyle = "#eceef2";
       ctx.fillRect(0, 0, 1000, 1000);
 
-      const xfadeT = clamp((performance.now() - this.xfadeStart) / this.xfadeDur, 0, 1);
-      const activeReady = active.el.readyState >= 2;
-      const prevReady = prev.el.readyState >= 2 && prev.clip != null;
+      const xfadeT = this.isLivePace ? clamp((performance.now() - this.xfadeStart) / this.xfadeDur, 0, 1) : 1;
 
       ctx.save();
       ctx.filter = "blur(" + (2.0 * scale).toFixed(2) + "px)";
 
       if (activeReady) {
         if (xfadeT < 1 && prevReady) {
-          this.drawVideoSource(ctx, prev.el, 0, 0, 1);
-          this.drawVideoSource(ctx, active.el, plan.panX, plan.panY, xfadeT);
+          this.drawVideoSource(ctx, prev.el, 0, 0, 1.0, 1);
+          this.drawVideoSource(ctx, active.el, drawState.panX, drawState.panY, drawState.zoom, xfadeT);
         } else {
-          this.drawVideoSource(ctx, active.el, plan.panX, plan.panY, 1);
+          this.drawVideoSource(ctx, active.el, drawState.panX, drawState.panY, drawState.zoom, 1);
         }
       } else if (prevReady) {
-        this.drawVideoSource(ctx, prev.el, 0, 0, 1);
+        this.drawVideoSource(ctx, prev.el, 0, 0, 1.0, 1);
       } else if (anchorReady) {
-        this.drawVideoSource(ctx, anchorImg, 0, 0, 1);
+        this.drawVideoSource(ctx, anchorImg, 0, 0, 1.0, 1);
       }
       ctx.restore();
 
@@ -607,32 +861,35 @@
         ctx.fillRect(0, 0, 1000, 1000);
       }
 
-      // ---- LAYER 3: Frosted Glass Surface (Milky Veil + Etched Grain + Specular Sheen) ----
-      ctx.fillStyle = "rgba(246, 248, 252, 0.13)";
+      // ---- LAYER 3: Frosted Glass Milkiness, Etched Grain & Soft Specular Sheen ----
+      ctx.fillStyle = "rgba(246, 248, 252, 0.12)";
       ctx.fillRect(0, 0, 1000, 1000);
 
-      ctx.save();
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.globalAlpha = 0.20;
-      ctx.drawImage(this.grainBuf, 0, 0);
-      ctx.restore();
+      if (this.grainBuf) {
+        ctx.save();
+        ctx.globalAlpha = 0.28;
+        ctx.drawImage(this.grainBuf, 0, 0, 1000, 1000);
+        ctx.restore();
+      }
 
-      const sheen = ctx.createLinearGradient(120, 80, 760, 720);
-      sheen.addColorStop(0, "rgba(255, 255, 255, 0.22)");
-      sheen.addColorStop(0.28, "rgba(255, 255, 255, 0.06)");
-      sheen.addColorStop(0.55, "rgba(255, 255, 255, 0.0)");
+      const sheen = ctx.createLinearGradient(140, 100, 860, 900);
+      sheen.addColorStop(0, "rgba(255, 255, 255, 0.18)");
+      sheen.addColorStop(0.32, "rgba(255, 255, 255, 0.04)");
+      sheen.addColorStop(0.68, "rgba(255, 255, 255, 0)");
       sheen.addColorStop(1, "rgba(18, 24, 38, 0.06)");
       ctx.fillStyle = sheen;
       ctx.fillRect(0, 0, 1000, 1000);
 
-      // ---- LAYER 4: Synced Virtual Ink (Smudge + Hand-Drawn Marker Hands ON the Glass) ----
-      drawSmudge(ctx, plan.smudge, scale);
+      // ---- LAYER 4: Hand-Locked Virtual Ink (Smudge + Hand-Drawn Marker Hands ON the Glass) ----
+      drawSmudge(ctx, drawState.smudge, scale);
 
       ctx.save();
       ctx.filter = "blur(" + (0.55 * scale).toFixed(2) + "px)";
-      drawMarkerHand(ctx, plan.hourHand, H_LEN, 25);
-      drawMarkerHand(ctx, plan.minHand, M_LEN, 17);
+      drawMarkerHand(ctx, drawState.hourHand, H_LEN, 25);
+      drawMarkerHand(ctx, drawState.minHand, M_LEN, 17);
       ctx.restore();
+
+      drawContactTip(ctx, drawState.contactTip);
 
       ctx.save();
       ctx.fillStyle = "rgba(15, 18, 24, 0.18)";
