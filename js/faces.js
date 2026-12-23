@@ -188,11 +188,16 @@
     return { d, topS, botS, fTopS, fBotS, cur: null, timer: 0 };
   }
   function flipSet(fd, v, animate, dur) {
-    if (fd.cur === v) return;
+    if (fd.cur === v) {
+      // make sure a previously interrupted flip left no stale half behind
+      if (!fd.d.classList.contains("flipping") && fd.botS.textContent !== v) fd.botS.textContent = fd.topS.textContent = v;
+      return;
+    }
     const prev = fd.cur;
     fd.cur = v;
     clearTimeout(fd.timer);
     fd.d.classList.remove("flipping");
+    fd.botS.textContent = prev; // settle any interrupted flip before starting the next
     if (prev == null || !animate) {
       fd.topS.textContent = fd.botS.textContent = v;
       return;
