@@ -1504,11 +1504,18 @@
     };
   }
 
-  // Horizontal shear factor of the upper-body lean while her feet stay planted (positive = lean right).
-  // Tuned so the shoulders shift by ~upperShift, capped at a natural ~0.22 lean.
+  // Subtle waist-up lean while her legs and hips stay 100% vertical and planted on the floor.
+  // Positive = lean right. Capped at ~+/-3 deg so the shoulders shift only ~10-14px.
   function upperLeanSkew(st) {
     if (!st || st.activeMode !== "work" || !st.upperShift || st.onStoolFrac > 0.35) return 0;
-    return clamp(st.upperShift / 560, -0.22, 0.22);
+    return clamp(st.upperShift / 1800, -0.055, 0.055);
+  }
+
+  // Waist line (fraction of the body rect height, from the top) below which nothing leans.
+  // Stand/tiptoe: ~53.5% = just below the shorts, so legs and hips stay vertical.
+  // Kneel: ~60% = below the folded thighs/hips, so knees and thighs stay put.
+  function waistFracFor(sp) {
+    return sp === SPRITES.kneel ? 0.60 : 0.535;
   }
 
   function computeWorkingShoulders(st) {
@@ -1519,8 +1526,9 @@
     // Upper-body lean: shoulders move by the same horizontal offset the shear gives them
     const k = upperLeanSkew(st);
     if (k) {
-      shL.x += (r.bottomY - shL.y) * k;
-      shR.x += (r.bottomY - shR.y) * k;
+      const waistY = r.y + r.h * waistFracFor(sp);
+      shL.x += (waistY - shL.y) * k;
+      shR.x += (waistY - shR.y) * k;
     }
     return { shL, shR };
   }
@@ -1676,48 +1684,79 @@
     drawPhotoLimb(ctx, SPRITES.armUpper, rightIK.shoulder, rightIK.elbow, armThick, false, 18, 4);
 
     // Draw working body with subtle Head/Gaze Tracking (Upgrade 2b).
-    // Planted-feet lean: shear the body horizontally, pivoted exactly at her feet (r.cx, r.bottomY),
-    // so the feet stay on the same floor pixels while torso, shoulders and head lean toward the stroke.
+    // Planted-legs lean: legs and hips (waistY .. feet) are drawn untransformed and stay vertical;
+    // only the part above the waist gets a very gentle horizontal shear pivoted at (r.cx, waistY).
+    // Both halves are drawn onto the body buffer before the frosted blur, so the join stays soft.
     const leanK = upperLeanSkew(st);
     if (sp.ready) {
-      ctx.save();
-      if (leanK) {
-        ctx.translate(r.cx, r.bottomY);
-        ctx.transform(1, 0, -leanK, 1, 0, 0);
-        ctx.translate(-r.cx, -r.bottomY);
-      }
       const natW = sp.img.naturalWidth || sp.img.width;
       const natH = sp.img.naturalHeight || sp.img.height;
       const cutFrac = sp.headCut || 0.175;
       const cutSrcY = Math.round(natH * cutFrac);
       const cutDstY = r.y + r.h * cutFrac;
+      const waistY = r.y + r.h * waistFracFor(sp);
+      const overlap = 2.5; // soft join across the waist line, no visible seam
 
-      // Body below neck
-      ctx.drawImage(
-        sp.img,
-        0, cutSrcY - 3, natW, natH - cutSrcY + 3,
-        r.x, cutDstY - 3, r.w, r.h - r.h * cutFrac + 3
-      );
+      const drawLower = (c) => {
+        c.drawImage(
+          sp.img,
+          0, cutSrcY - 3, natW, natH - cutSrcY + 3,
+          r.x, cutDstY - 3, r.w, r.h - r.h * cutFrac + 3
+        );
+      };
+      const drawUpper = (c) => {
+        // Body below neck
+        c.drawImage(
+          sp.img,
+          0, cutSrcY - 3, natW, natH - cutSrcY + 3,
+          r.x, cutDstY - 3, r.w, r.h - r.h * cutFrac + 3
+        );
 
-      // Head slice above collar — subtly tilts & shifts toward active hand/nib!
-      const neckX = r.x + r.w * 0.5;
-      const neckY = cutDstY;
-      const gx = clamp((st.gazeTarget.x - neckX) / 260, -1, 1);
-      const gy = clamp((st.gazeTarget.y - (neckY - 40)) / 300, -1, 1);
-      const headTilt = gx * 0.085; // +/- ~4.8 degrees
-      const headShiftX = gx * 4.5;
-      const headShiftY = gy * 3.2;
+        // Head slice above collar — subtly tilts & shifts toward active hand/nib!
+        const neckX = r.x + r.w * 0.5;
+        const neckY = cutDstY;
+        const gx = clamp((st.gazeTarget.x - neckX) / 260, -1, 1);
+        const gy = clamp((st.gazeTarget.y - (neckY - 40)) / 300, -1, 1);
+        const headTilt = gx * 0.085; // +/- ~4.8 degrees
+        const headShiftX = gx * 4.5;
+        const headShiftY = gy * 3.2;
 
-      ctx.save();
-      ctx.translate(neckX + headShiftX, neckY + headShiftY);
-      ctx.rotate(headTilt);
-      ctx.drawImage(
-        sp.img,
-        0, 0, natW, cutSrcY + 4,
-        -r.w * 0.5, -r.h * cutFrac, r.w, r.h * cutFrac + 4
-      );
-      ctx.restore();
-      ctx.restore();
+        c.save();
+        c.translate(neckX + headShiftX, neckY + headShiftY);
+        c.rotate(headTilt);
+        c.drawImage(
+          sp.img,
+          0, 0, natW, cutSrcY + 4,
+          -r.w * 0.5, -r.h * cutFrac, r.w, r.h * cutFrac + 4
+        );
+        c.restore();
+      };
+
+      if (!leanK) {
+        ctx.save();
+        drawUpper(ctx);
+        ctx.restore();
+      } else {
+        const big = 2000;
+        // Lower half: hips, legs, feet — perfectly vertical, no shear.
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(r.cx - big, waistY - overlap, big * 2, big);
+        ctx.clip();
+        drawLower(ctx);
+        ctx.restore();
+
+        // Upper half: torso, shoulders, head — gentle waist-pivoted lean.
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(r.cx - big, waistY + overlap - big, big * 2, big);
+        ctx.clip();
+        ctx.translate(r.cx, waistY);
+        ctx.transform(1, 0, -leanK, 1, 0, 0);
+        ctx.translate(-r.cx, -waistY);
+        drawUpper(ctx);
+        ctx.restore();
+      }
     }
   }
 
