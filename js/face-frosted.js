@@ -1678,10 +1678,14 @@
       drawFloorShadow(ctx, r.cx, r.bottomY - 2, r.w * 0.48, 17, 0.86);
     }
 
-    // Photographic upper arms behind torso shoulders (Upgrade 1)
+    // Photographic upper arms. They are drawn AFTER the torso sprite (below) so an arm that
+    // swings across in front of her chest stays visible instead of being hidden by the torso;
+    // the backward overlap (ovStart) gives a clean rounded shoulder-cap join for side-hanging arms too.
     const armThick = st.onStoolFrac > 0.35 ? 36 : 42;
-    drawPhotoLimb(ctx, SPRITES.armUpper, leftIK.shoulder, leftIK.elbow, armThick, true, 18, 20);
-    drawPhotoLimb(ctx, SPRITES.armUpper, rightIK.shoulder, rightIK.elbow, armThick, false, 18, 4);
+    const drawUpperArms = () => {
+      drawPhotoLimb(ctx, SPRITES.armUpper, leftIK.shoulder, leftIK.elbow, armThick, true, 18, 20);
+      drawPhotoLimb(ctx, SPRITES.armUpper, rightIK.shoulder, rightIK.elbow, armThick, false, 18, 4);
+    };
 
     // Draw working body with subtle Head/Gaze Tracking (Upgrade 2b).
     // Planted-legs lean: legs and hips (waistY .. feet) are drawn untransformed and stay vertical;
@@ -1758,6 +1762,7 @@
         ctx.restore();
       }
     }
+    drawUpperArms();
   }
 
   /* ======================== UPGRADE 1: PHOTOGRAPHIC FOREARMS & HANDS ======================== */
