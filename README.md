@@ -1,6 +1,6 @@
 # Clock Studio — Offline Clock PWA
 
-An offline-first clock with **13 distinct faces**, simultaneous **12-hour and 24-hour** display, and a built-in **time-position tester**. No build step, no external CDNs, fonts or images — everything is bundled and precached by a service worker.
+An offline-first clock with **12 distinct faces**, simultaneous **12-hour and 24-hour** display, and a built-in **time-position tester**. No build step, no external CDNs, fonts or images — everything is bundled and precached by a service worker.
 
 **Live:** https://markandey.github.io/clock-studio/
 
