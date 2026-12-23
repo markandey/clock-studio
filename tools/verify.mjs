@@ -62,7 +62,7 @@ fs.mkdirSync(opt.out, { recursive: true });
 
 // ---- static server (port 0) ----
 const MIME = { ".html": "text/html", ".js": "application/javascript", ".css": "text/css", ".webp": "image/webp",
-  ".png": "image/png", ".svg": "image/svg+xml", ".json": "application/json", ".webmanifest": "application/manifest+json",
+  ".png": "image/png", ".svg": "image/svg+xml", ".json": "application/json", ".webmanifest": "application/manifest+json", ".mp4": "video/mp4", ".webm": "video/webm",
   ".woff": "font/woff", ".woff2": "font/woff2", ".ico": "image/x-icon", ".jpg": "image/jpeg" };
 let server = null;
 let baseUrl = opt.url || (opt.live ? LIVE_URL : null);
@@ -72,8 +72,25 @@ if (!baseUrl) {
     if (u.endsWith("/")) u += "index.html";
     const fp = path.normalize(path.join(ROOT, u));
     if (!fp.startsWith(ROOT) || !fs.existsSync(fp) || fs.statSync(fp).isDirectory()) { res.writeHead(404); res.end("not found"); return; }
-    res.writeHead(200, { "Content-Type": MIME[path.extname(fp)] || "application/octet-stream", "Cache-Control": "no-store" });
-    fs.createReadStream(fp).pipe(res);
+    const st = fs.statSync(fp);
+    const ct = MIME[path.extname(fp)] || "application/octet-stream";
+    const range = req.headers.range;
+    if (range) {
+      const m = /bytes=(\d*)-(\d*)/.exec(range);
+      const start = m && m[1] ? parseInt(m[1], 10) : 0;
+      const end = m && m[2] ? Math.min(parseInt(m[2], 10), st.size - 1) : st.size - 1;
+      res.writeHead(206, {
+        "Content-Type": ct,
+        "Content-Range": `bytes ${start}-${end}/${st.size}`,
+        "Accept-Ranges": "bytes",
+        "Content-Length": end - start + 1,
+        "Cache-Control": "no-store",
+      });
+      fs.createReadStream(fp, { start, end }).pipe(res);
+    } else {
+      res.writeHead(200, { "Content-Type": ct, "Accept-Ranges": "bytes", "Content-Length": st.size, "Cache-Control": "no-store" });
+      fs.createReadStream(fp).pipe(res);
+    }
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   baseUrl = "http://127.0.0.1:" + server.address().port + "/";

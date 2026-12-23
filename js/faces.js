@@ -948,6 +948,6 @@
     },
   };
 
-  window.CLOCK_FACES = [swiss, bauhaus, pilot, flip, nixie, led, editorial, word, rings, binary, solar, neon].concat(window.CLOCK_FACE_FROSTED ? [window.CLOCK_FACE_FROSTED] : []);
+  window.CLOCK_FACES = [swiss, bauhaus, pilot, flip, nixie, led, editorial, word, rings, binary, solar, neon].concat(window.CLOCK_FACE_FROSTED ? [window.CLOCK_FACE_FROSTED] : []).concat(window.CLOCK_FACE_YOGA2 ? [window.CLOCK_FACE_YOGA2] : []);
   window.CLOCK_HELPERS = { t12, t24, wordPhrase };
 })();
