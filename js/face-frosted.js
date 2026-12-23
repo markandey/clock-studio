@@ -211,7 +211,104 @@
       sp.img = im;
     }
   }
+  /* ======================== OUTFIT / MODEL SWITCHER ======================== */
+  // Sporty (default) lives in ./assets/frosted/. Each alternate outfit folder holds the same 20 WebP
+  // sprites (stool.webp stays shared). Per-outfit stand/tiptoe/kneel geometry comes from each outfit's
+  // meta.json (w/h keep flared skirts un-squished; shL/shR anchor the IK arms on the shoulder caps).
+  // Yoga display sizes are derived from the source frames so every pose keeps its true aspect ratio
+  // and a consistent body scale (standing figure ~800 units tall).
+  const OUTFIT_STORE_KEY = "clockStudio.frostedOutfit";
+  const OUTFIT_FILE = {"stand": "stand", "tiptoe": "tiptoe", "kneel": "kneel", "sheetSit": "sheet-sit", "sheetWalk": "sheet-walk", "sheetCarry": "sheet-carry", "armUpper": "arm-upper", "armFore": "arm-forearm", "handRag": "hand-rag", "handMarker": "hand-marker", "yoga01": "yoga-01", "yoga02": "yoga-02", "yoga03": "yoga-03", "yoga04": "yoga-04", "yoga05": "yoga-05", "yoga06": "yoga-06", "yoga07": "yoga-07", "yoga08": "yoga-08", "yoga09": "yoga-09", "yoga10": "yoga-10"};
+  const OUTFIT_LABELS = { sporty: "Sporty", dress: "Western Dress", indian: "Indian Traditional", bikini: "Bikini" };
+  const OUTFIT_META = {
+    sporty: null,
+    dress: {"stand":{"w":207.7,"h":776.0,"shL":[0.21,0.215],"shR":[0.8114,0.215],"headCut":0.175},"tiptoe":{"w":225.0,"h":814.0,"shL":[0.1789,0.2197],"shR":[0.7825,0.2197],"headCut":0.168},"kneel":{"w":209.7,"h":575.0,"shL":[0.2113,0.2609],"shR":[0.8065,0.2609],"headCut":0.235},"yoga01":{"w":247.4,"h":800.0},"yoga02":{"w":927.8,"h":800.0},"yoga03":{"w":516.6,"h":800.0},"yoga04":{"w":644.7,"h":800.0},"yoga05":{"w":177.9,"h":789.7},"yoga06":{"w":459.1,"h":547.5},"yoga07":{"w":345.5,"h":397.1},"yoga08":{"w":289.2,"h":470.6},"yoga09":{"w":459.1,"h":688.7},"yoga10":{"w":290.4,"h":687.5}},
+    indian: {"stand":{"w":267.0,"h":776.0,"shL":[0.264,0.203],"shR":[0.7107,0.203],"headCut":0.175},"tiptoe":{"w":295.7,"h":814.0,"shL":[0.2748,0.2223],"shR":[0.6832,0.2223],"headCut":0.168},"kneel":{"w":233.4,"h":575.0,"shL":[0.2881,0.2604],"shR":[0.7262,0.2604],"headCut":0.235},"yoga01":{"w":297.1,"h":760.7},"yoga02":{"w":462.4,"h":530.6},"yoga03":{"w":462.4,"h":602.3},"yoga04":{"w":441.6,"h":711.0},"yoga05":{"w":235.8,"h":802.3},"yoga06":{"w":293.6,"h":772.3},"yoga07":{"w":314.5,"h":390.8},"yoga08":{"w":248.6,"h":581.5},"yoga09":{"w":462.4,"h":741.0},"yoga10":{"w":307.5,"h":758.4}},
+    bikini: {"stand":{"w":194.0,"h":776.0,"shL":[0.2105,0.2379],"shR":[0.8,0.2379],"headCut":0.175},"tiptoe":{"w":202.3,"h":814.0,"shL":[0.1896,0.2306],"shR":[0.7695,0.2306],"headCut":0.168},"kneel":{"w":202.1,"h":575.0,"shL":[0.2649,0.2869],"shR":[0.8065,0.2869],"headCut":0.235},"yoga01":{"w":296.3,"h":807.7},"yoga02":{"w":439.0,"h":582.7},"yoga03":{"w":426.9,"h":601.4},"yoga04":{"w":296.3,"h":770.4},"yoga05":{"w":439.0,"h":770.4},"yoga06":{"w":221.7,"h":704.5},"yoga07":{"w":395.1,"h":412.6},"yoga08":{"w":329.2,"h":431.3},"yoga09":{"w":439.0,"h":711.1},"yoga10":{"w":266.7,"h":805.5}},
+  };
+  const OUTFIT_KEYS = Object.keys(OUTFIT_FILE);
+  // Snapshot of the sporty geometry so switching back restores the exact original values.
+  const SPORTY_META = {};
+  for (const k of OUTFIT_KEYS) {
+    const sp = SPRITES[k];
+    SPORTY_META[k] = { w: sp.w, h: sp.h };
+    if (sp.shL) { SPORTY_META[k].shL = sp.shL.slice(); SPORTY_META[k].shR = sp.shR.slice(); SPORTY_META[k].headCut = sp.headCut; }
+    if (sp.shRx != null) SPORTY_META[k].shRx = sp.shRx;
+  }
+  function outfitDir(id) { return id === "sporty" ? "./assets/frosted/" : "./assets/frosted/outfits/" + id + "/"; }
+  function readStoredOutfit() {
+    try { const v = localStorage.getItem(OUTFIT_STORE_KEY); return v && OUTFIT_LABELS[v] ? v : "sporty"; } catch (e) { return "sporty"; }
+  }
+  let currentOutfit = "sporty";
+  let outfitLoadToken = 0;
+  const outfitCache = {}; // id -> { imgs, promise }
+
+  function applyOutfit(id, imgs) {
+    const meta = id === "sporty" ? SPORTY_META : OUTFIT_META[id];
+    for (const k of OUTFIT_KEYS) {
+      const sp = SPRITES[k];
+      sp.src = outfitDir(id) + OUTFIT_FILE[k] + ".webp";
+      sp.img = imgs[k];
+      sp.ready = !!(imgs[k] && imgs[k].complete && imgs[k].naturalWidth);
+      const m = meta[k];
+      if (!m) continue;
+      if (k.indexOf("yoga") === 0) {
+        sp.shRx = id === "sporty" ? m.shRx : Math.round(SPORTY_META[k].shRx * (m.w / SPORTY_META[k].w) * 10) / 10;
+      }
+      sp.w = m.w; sp.h = m.h;
+      if (m.shL) { sp.shL = m.shL.slice(); sp.shR = m.shR.slice(); sp.headCut = m.headCut; }
+    }
+    currentOutfit = id;
+    WORK_STANCE_CACHE.fill(null);
+    scheduleOutfit = null; // schedule is (re)built lazily on next lookup if it was built for another outfit
+    try { window.dispatchEvent(new CustomEvent("clockstudio:outfit", { detail: { outfit: id } })); } catch (e) {}
+  }
+
+  function loadOutfitImages(id) {
+    if (outfitCache[id]) return outfitCache[id];
+    const imgs = {};
+    const pending = [];
+    for (const k of OUTFIT_KEYS) {
+      const im = new Image();
+      im.decoding = "async";
+      pending.push(new Promise((resolve) => {
+        im.onload = () => { const done = () => resolve(true); if (im.decode) im.decode().then(done, done); else done(); };
+        im.onerror = () => resolve(false);
+      }));
+      im.src = outfitDir(id) + OUTFIT_FILE[k] + ".webp";
+      imgs[k] = im;
+    }
+    const entry = { imgs, promise: Promise.all(pending).then((oks) => oks.every(Boolean)) };
+    outfitCache[id] = entry;
+    entry.promise.then((ok) => { if (!ok) delete outfitCache[id]; });
+    return entry;
+  }
+
+  // Swap only after every sprite of the new outfit is decoded, so the current outfit keeps
+  // rendering meanwhile (no blank frames / flicker). Resolves with the active outfit id.
+  function setFrostedOutfit(id, persist) {
+    id = String(id || "").toLowerCase();
+    if (!OUTFIT_LABELS[id]) return Promise.resolve(currentOutfit);
+    if (persist !== false) { try { localStorage.setItem(OUTFIT_STORE_KEY, id); } catch (e) {} }
+    const token = ++outfitLoadToken;
+    if (id === currentOutfit) return Promise.resolve(currentOutfit);
+    const entry = loadOutfitImages(id);
+    return entry.promise.then((ok) => {
+      if (token !== outfitLoadToken) return currentOutfit;
+      if (!ok) { console.warn("Outfit failed to load:", id); return currentOutfit; }
+      applyOutfit(id, entry.imgs);
+      return currentOutfit;
+    });
+  }
+  function getFrostedOutfit() { return currentOutfit; }
+  function outfitReady() {
+    return OUTFIT_KEYS.every((k) => SPRITES[k].ready);
+  }
+
+  // Restore saved outfit on startup (sporty stays on screen until the saved outfit is decoded).
+
   preloadSprites();
+  if (readStoredOutfit() !== "sporty") setFrostedOutfit(readStoredOutfit(), false);
 
   /* ======================== DETERMINISTIC PER-MINUTE BEHAVIOR SCHEDULE ======================== */
   function hash32(n) {
@@ -229,9 +326,11 @@
   const YOGA_ORDER = [0, 6, 1, 7, 2, 8, 3, 9, 4, 5];
 
   const DAY_SCHEDULE = new Array(1440);
-  (function buildDaySchedule() {
+  let scheduleOutfit = "sporty";
+  function buildDaySchedule() {
     let curSlot = 1; // start day with stool at Center (500)
     let yogaSeq = 0;
+    scheduleOutfit = currentOutfit;
     for (let k = 0; k < 1440; k++) {
       const rMode = (hash32(k * 17 + 31) % 1000) / 1000;
       const mode = rMode < 0.30 ? "yoga" : rMode < 0.60 ? "sit" : rMode < 0.85 ? "walk" : "move";
@@ -281,9 +380,12 @@
         yogaX,
       };
     }
-  })();
+  }
+
+  buildDaySchedule();
 
   function getMinutePlan(h, m) {
+    if (scheduleOutfit !== currentOutfit) { buildDaySchedule(); scheduleOutfit = currentOutfit; }
     const idx = (((h % 24) * 60 + (m % 60)) % 1440 + 1440) % 1440;
     return DAY_SCHEDULE[idx];
   }
@@ -607,6 +709,7 @@
     const h24 = Math.floor(idx / 60);
     const m = idx % 60;
     const h = h24 % 12;
+    if (scheduleOutfit !== currentOutfit) { buildDaySchedule(); scheduleOutfit = currentOutfit; }
     const plan = DAY_SCHEDULE[idx];
     const hStepCur = Math.floor(m / 10);
     const hAngleCur = (h + hStepCur / 6) * 30;
@@ -2389,4 +2492,8 @@
   };
 
   window.CLOCK_FACE_FROSTED = frostedMarker;
+  frostedMarker.setOutfit = setFrostedOutfit;
+  frostedMarker.getOutfit = getFrostedOutfit;
+  frostedMarker.outfitReady = outfitReady;
+  frostedMarker.outfits = Object.keys(OUTFIT_LABELS);
 })();

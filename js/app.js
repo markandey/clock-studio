@@ -83,6 +83,7 @@
     document.title = f.name + " — Clock Studio";
     applyTheme(f);
     document.querySelectorAll(".pick").forEach((p, j) => p.setAttribute("aria-current", String(j === i)));
+    syncOutfitPick();
     if (dir) { wrap.animate([{ opacity: 0, transform: "translateX(" + dir * 40 + "px)" }, { opacity: 1, transform: "none" }], { duration: 220, easing: "ease-out" }); }
     render(true);
   }
@@ -317,9 +318,39 @@
   showFace(state.face);
   syncTesterUI();
 
+  /* ---------------- Real Time Glass outfit / model switcher ---------------- */
+  var outfitPick = $("outfitPick");
+  var outfitSel = $("outfitSel");
+  function syncOutfitPick() {
+    if (!outfitPick) return;
+    const on = document.body.dataset.face === "frosted-marker";
+    outfitPick.hidden = !on;
+    const F = window.CLOCK_FACE_FROSTED;
+    if (on && F && F.getOutfit) outfitSel.value = F.getOutfit();
+  }
+  if (outfitSel) {
+    outfitSel.addEventListener("change", () => {
+      const F = window.CLOCK_FACE_FROSTED;
+      if (F && F.setOutfit) F.setOutfit(outfitSel.value).then((id) => { if (id) outfitSel.value = id; });
+    });
+    // keep the <select> from being swallowed by swipe-to-change-face / tap-to-zen gestures
+    outfitPick.addEventListener("pointerdown", (e) => e.stopPropagation());
+    window.addEventListener("clockstudio:outfit", (e) => { if (e.detail && e.detail.outfit) outfitSel.value = e.detail.outfit; });
+    try { const v = localStorage.getItem("clockStudio.frostedOutfit"); if (v && outfitSel.querySelector('option[value="' + v + '"]')) outfitSel.value = v; } catch (e) {}
+  }
+  syncOutfitPick();
+
   // expose for testing
   window.ClockStudio = {
     state, FACES, showFace, setFmt, enterTest, backToLive, setTestHMS, nowMs,
+    setFrostedOutfit(id) {
+      const F = window.CLOCK_FACE_FROSTED;
+      return F && F.setOutfit ? F.setOutfit(id) : Promise.resolve(null);
+    },
+    getFrostedOutfit() {
+      const F = window.CLOCK_FACE_FROSTED;
+      return F && F.getOutfit ? F.getOutfit() : null;
+    },
     setSpeed(x) { const ms = nowMsSafe(); if (state.mode !== "test") state.mode = "test"; state.speed = x; rebase(ms); syncTesterUI(); },
     hms: () => hms(nowMs()),
   };
