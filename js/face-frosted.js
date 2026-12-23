@@ -183,6 +183,21 @@
     },
   };
 
+  // Per-pose fit so every limb stays inside the circular glass (r 446) with margin,
+  // and clear of the wooden stool: scale about the floor contact, shift away from the stool.
+  const YOGA_FIT = {
+    yoga01: { s: 0.94, away: 0,  lift: 4 },
+    yoga02: { s: 0.84, away: 10, lift: 10 },
+    yoga03: { s: 0.86, away: 8,  lift: 8 },
+    yoga04: { s: 0.86, away: 6,  lift: 6 },
+    yoga05: { s: 0.95, away: 0,  lift: 2 },
+    yoga06: { s: 0.86, away: 8,  lift: 8 },
+    yoga07: { s: 0.90, away: 10, lift: 8 },
+    yoga08: { s: 0.84, away: 14, lift: 10 },
+    yoga09: { s: 0.90, away: 6,  lift: 6 },
+    yoga10: { s: 0.84, away: 14, lift: 10 },
+  };
+
   function preloadSprites() {
     for (const key of Object.keys(SPRITES)) {
       const sp = SPRITES[key];
@@ -640,7 +655,8 @@
       return p === "tiptoe" ? 268 : p === "kneel" ? 506 : 308;
     };
     const idleLeftAt = (lx, ly, zY, onStool) => ({
-      x: 500 + lx - 86 + Math.sin(contPhase * 0.42) * 4,
+      // resting left arm hangs close to her hip/side (was -86: rigid outward "chicken wing")
+      x: 500 + lx - 58 + Math.sin(contPhase * 0.42) * 2.5,
       y: estShoulderY(zY, onStool) + 216 + ly + Math.cos(contPhase * 0.51) * 4,
     });
     const idleRightAt = (lx, ly, zY, onStool) => ({
@@ -1325,6 +1341,17 @@
     let w = sp.w;
     let h = sp.h;
     let bottomY = FLOOR_Y + st.leanY;
+    let kneelDX = 0;
+
+    // Kneeling: raise knees/shins ~22px above the bottom 6 o'clock ticks, and kneel beside
+    // (not directly in front of) the wooden stool so its legs don't poke out behind her hips.
+    if (st.workPose === "kneel" && st.onStoolFrac < 0.001) {
+      bottomY -= 22;
+      const rel = cx - st.stoolX;
+      const dir = Math.abs(rel) < 6 ? -1 : Math.sign(rel);
+      const overlap = clamp(1 - Math.abs(rel) / 150, 0, 1);
+      kneelDX = dir * 34 * overlap;
+    }
 
     // Upgrade 4b: Standing ON TOP of the Center wooden stool near 12 o'clock!
     if (st.onStoolFrac > 0.001) {
@@ -1344,11 +1371,11 @@
 
     return {
       sp,
-      x: cx - w * 0.5,
+      x: cx + kneelDX - w * 0.5,
       y: bottomY - h + breathY,
       w,
       h,
-      cx,
+      cx: cx + kneelDX,
       bottomY,
     };
   }
@@ -1430,7 +1457,29 @@
       // Video-driven 18-frame sitting loop (0px locked stool legs + natural blinking/breathing/glancing)
       const frameIdx = Math.floor((((st.contPhase / 6.0) % 1) + 1) % 1 * SPRITES.sheetSit.frames);
       drawFloorShadow(ctx, st.stoolX, STOOL_ACTIVE_Y + 6, 118, 22, 0.92);
-      drawSpriteSheetFrame(ctx, SPRITES.sheetSit, frameIdx, st.stoolX, STOOL_ACTIVE_Y + 14, false, 0, st.transitionScaleY);
+      const sitBottom = STOOL_ACTIVE_Y + 14;
+      drawSpriteSheetFrame(ctx, SPRITES.sheetSit, frameIdx, st.stoolX, sitBottom, false, 0, st.transitionScaleY);
+      // Ultra-subtle peaceful life: redraw ONLY her upper body (above the seat) with a very slow
+      // ~0.18% breathing rise and ~0.6px relaxation sway, anchored at the seat line so the wooden
+      // stool, legs and seated contact stay 100% locked (the base frame underneath keeps them).
+      const ssp = SPRITES.sheetSit;
+      if (ssp.ready) {
+        const seatFrac = 0.565; // seat/hip line within the sheet frame
+        const hFull = ssp.h * (st.transitionScaleY || 1);
+        const seatY = sitBottom - hFull * (1 - seatFrac);
+        const breath = Math.sin(st.contPhase * 1.1) * 0.0018;
+        const sway = Math.sin(st.contPhase * (2 * Math.PI / 8)) * 0.6;
+        const idx = ((frameIdx % ssp.frames) + ssp.frames) % ssp.frames;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(st.stoolX - ssp.w, seatY - hFull - 40, ssp.w * 2, hFull + 40 + 3);
+        ctx.clip();
+        ctx.translate(st.stoolX + sway * 0.5, seatY);
+        ctx.scale(1, 1 + breath);
+        ctx.drawImage(ssp.img, idx * ssp.fw, 0, ssp.fw, ssp.fh * seatFrac,
+          -ssp.w * 0.5, -hFull * seatFrac, ssp.w, hFull * seatFrac);
+        ctx.restore();
+      }
       return;
     }
 
@@ -1452,15 +1501,18 @@
 
     if (st.activeMode === "yoga") {
       const spY = SPRITES[st.yogaKey] || SPRITES.yoga01;
-      const bottomY = FLOOR_Y + (spY.floorOffY || 0) + st.transitionOffsetY;
-      drawFloorShadow(ctx, cx, bottomY - 2, spY.shRx || 110, spY.shRy || 18, spY.shAlpha || 0.82);
+      const fit = YOGA_FIT[st.yogaKey] || { s: 1, away: 0, lift: 0 };
+      const awayDir = cx >= st.stoolX ? 1 : -1;
+      const ycx = cx + awayDir * fit.away;
+      const bottomY = FLOOR_Y + (spY.floorOffY || 0) + st.transitionOffsetY - fit.lift;
+      drawFloorShadow(ctx, ycx, bottomY - 2, (spY.shRx || 110) * fit.s, (spY.shRy || 18) * fit.s, spY.shAlpha || 0.82);
       if (spY.ready) {
         // Ultra-subtle ~0.3% calm yoga breathing anchored squarely at the floor
         const breathScaleY = 1 + st.breath * 0.003;
-        const w = spY.w;
-        const h = spY.h * st.transitionScaleY * breathScaleY;
+        const w = spY.w * fit.s;
+        const h = spY.h * fit.s * st.transitionScaleY * breathScaleY;
         ctx.save();
-        ctx.translate(cx, bottomY);
+        ctx.translate(ycx, bottomY);
         if (st.yogaFlip) ctx.scale(-1, 1);
         ctx.drawImage(spY.img, -w * 0.5, -h, w, h);
         ctx.restore();
@@ -1666,15 +1718,27 @@
 
     // Milky frosted-glass light scatter on the arm pixels only: slightly lifts and pales
     // skin tones, like light diffusing through the etched pane.
-    const milk = "rgba(244, 246, 250, " + lerp(0.12, 0.08, press).toFixed(3) + ")";
+    const milkA = lerp(0.12, 0.08, press);
+    const contactAmt = clamp((press - 0.5) / 0.5, 0, 1);
+    const ccx = contact.x * scale, ccy = contact.y * scale;
+    const milkFill = (c) => {
+      if (contactAmt > 0.001) {
+        // less milky tint right around the pressed hand so the dark nib & fingers survive
+        const g = c.createRadialGradient(ccx, ccy, 0, ccx, ccy, 64 * scale);
+        g.addColorStop(0, "rgba(244, 246, 250, " + (milkA * (1 - 0.7 * contactAmt)).toFixed(3) + ")");
+        g.addColorStop(1, "rgba(244, 246, 250, " + milkA.toFixed(3) + ")");
+        return g;
+      }
+      return "rgba(244, 246, 250, " + milkA.toFixed(3) + ")";
+    };
     sctx.globalCompositeOperation = "source-atop";
-    sctx.fillStyle = milk;
+    sctx.fillStyle = milkFill(sctx);
     sctx.fillRect(0, 0, size, size);
     sctx.globalCompositeOperation = "source-over";
 
     if (farBlur > nearBlur + 0.05) {
       dctx.globalCompositeOperation = "source-atop";
-      dctx.fillStyle = milk;
+      dctx.fillStyle = milkFill(dctx);
       dctx.fillRect(0, 0, size, size);
       dctx.globalCompositeOperation = "source-over";
       // merge on the transparent buffer: (1-t) + t recovers the original coverage
@@ -1686,6 +1750,17 @@
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(softBuf, 0, 0);
+    if (contactAmt > 0.001) {
+      // subtle sharper contact pass (~28% opacity, ~0.9px blur) near the pressed hand/marker tip
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(ccx, ccy, 60 * scale, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.globalAlpha = 0.28 * contactAmt;
+      ctx.filter = "blur(" + (0.9 * scale).toFixed(2) + "px)";
+      ctx.drawImage(nearBuf, 0, 0);
+      ctx.restore();
+    }
     ctx.restore();
   }
 
@@ -1951,9 +2026,20 @@
       const { shL, shR } = computeWorkingShoulders(st);
       const rightWristTgt = computeMarkerWristFromNib(st.rightTarget, shR, st.markerShakeRot);
 
-      const L1 = st.onStoolFrac > 0.35 ? 114 : 132;
-      const L2 = st.onStoolFrac > 0.35 ? 110 : 128;
+      let L1 = st.onStoolFrac > 0.35 ? 114 : 132;
+      let L2 = st.onStoolFrac > 0.35 ? 110 : 128;
+      // Relaxed resting left arm: slightly longer effective segments => softer elbow bend
+      const leftIdle = clamp(1 - st.leftPress / 0.15, 0, 1);
+      L1 *= 1 + 0.07 * leftIdle;
+      L2 *= 1 + 0.07 * leftIdle;
       const leftIK = solveIK(shL, st.leftTarget, L1, L2, -1);
+      if (leftIdle > 0) {
+        // pull the idle elbow inward toward her side so it no longer wings outward
+        const tx = leftIK.shoulder.x + (leftIK.wrist.x - leftIK.shoulder.x) * 0.5 - 7;
+        leftIK.elbow = { x: lerp(leftIK.elbow.x, tx, 0.55 * leftIdle), y: leftIK.elbow.y };
+      }
+      L1 = st.onStoolFrac > 0.35 ? 114 : 132;
+      L2 = st.onStoolFrac > 0.35 ? 110 : 128;
       const rightIK = solveIK(shR, rightWristTgt, L1, L2, 1);
 
       ctx.clearRect(0, 0, size, size);
@@ -2032,6 +2118,22 @@
           const contact = arm.side < 0 ? st.leftTarget : st.rightTarget;
           compositeFrostedArm(ctx, this.nearBuf, this.softBuf, this.deepBuf, size, scale, press, contact, st.transitionBlur);
         }
+      }
+
+      if (st.activeMode === "work" && st.rightPress > 0.7) {
+        // small subtle dark nib-contact dot right at the marker tip, so the nib visibly meets the stroke
+        const na = 0.55 * clamp((st.rightPress - 0.7) / 0.3, 0, 1);
+        ctx.save();
+        ctx.scale(scale, scale);
+        const ng = ctx.createRadialGradient(st.rightTarget.x, st.rightTarget.y, 0, st.rightTarget.x, st.rightTarget.y, 6.5);
+        ng.addColorStop(0, "rgba(16, 16, 20, " + na.toFixed(3) + ")");
+        ng.addColorStop(0.55, "rgba(16, 16, 20, " + (na * 0.45).toFixed(3) + ")");
+        ng.addColorStop(1, "rgba(16, 16, 20, 0)");
+        ctx.fillStyle = ng;
+        ctx.beginPath();
+        ctx.arc(st.rightTarget.x, st.rightTarget.y, 6.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
       }
 
       // ---- LAYER 4: Frosted Glass Surface (translucent milky veil + acid-etched grain + sheen) ----
