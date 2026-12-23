@@ -69,15 +69,29 @@ fi
 SHA=$(git rev-parse --short HEAD)
 PROP="n/a"
 if [ "$PUSH" = 1 ]; then
+  PREV_SHA=$(git rev-parse origin/main 2>/dev/null || echo "")
   git push -q origin HEAD:main || fail "git push failed"
   echo "   pushed $SHA to origin/main"
 
   step "6/7 poll live sw.js for $HASH (every 3s, up to 90s)"
+  PROBE=""
+  HEXPR='s/.*precache-version: \([0-9a-f]*\).*/\1/p'
+  PREVHASH=$( [ -n "$PREV_SHA" ] && git show "$PREV_SHA:sw.js" 2>/dev/null | sed -n "$HEXPR" | head -1)
+  if [ "$PREVHASH" = "$HASH" ]; then
+    PROBE=$(git diff --name-only "$PREV_SHA" HEAD 2>/dev/null | grep -Ev '^(tests/|docs/|\.)' | while read -r f; do [ -f "$f" ] && echo "$f" && break; done)
+    [ -n "$PROBE" ] && echo "   sw.js hash unchanged by this push; also probing content of $PROBE"
+  fi
   TP=$(date +%s.%N); LIVEHASH=""
   while :; do
     LIVEHASH=$(curl -fsSL -H 'Cache-Control: no-cache' "$LIVE/sw.js?cb=$(date +%s%N)" 2>/dev/null | sed -n 's/.*precache-version: \([0-9a-f]*\).*/\1/p' | head -1 || true)
     EL=$(awk -v a="$TP" -v b="$(date +%s.%N)" 'BEGIN{printf "%.0f", b-a}')
-    if [ "$LIVEHASH" = "$HASH" ]; then PROP=$(awk -v a="$TP" -v b="$(date +%s.%N)" 'BEGIN{printf "%.1fs", b-a}'); echo "   live after $PROP"; break; fi
+    # If this push did not change the sw.js hash (e.g. only tools/ or docs changed), also wait until a
+    # changed file is actually served with the pushed content, otherwise the poll passes instantly.
+    CONTENT_OK=1
+    if [ -n "$PROBE" ]; then
+      curl -fsSL -H 'Cache-Control: no-cache' "$LIVE/$PROBE?cb=$(date +%s%N)" 2>/dev/null | cmp -s - "$PROBE" || CONTENT_OK=0
+    fi
+    if [ "$LIVEHASH" = "$HASH" ] && [ "$CONTENT_OK" = 1 ]; then PROP=$(awk -v a="$TP" -v b="$(date +%s.%N)" 'BEGIN{printf "%.1fs", b-a}'); echo "   live after $PROP"; break; fi
     if [ "$EL" -ge 90 ]; then fail "live sw.js still '$LIVEHASH' after ${EL}s (expected $HASH); commit $SHA pushed"; fi
     sleep 3
   done
