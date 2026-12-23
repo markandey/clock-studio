@@ -176,6 +176,8 @@ body[data-zen="1"] .stage { padding-top: calc(var(--sat) + 10px); }
 .test-badge .dot { width: 8px; height: 8px; border-radius: 50%; background: #ffb020; box-shadow: 0 0 10px #ffb020; animation: blink 1.4s infinite; }
 .test-badge .btn { letter-spacing: 0; color: #fff; background: rgba(255,255,255,.12); }
 body[data-zen="1"] .test-badge { top: calc(var(--sat) + 10px); }
+/* desktop: keep the TEST pill in the top HUD row so it never overlaps the clock bezel */
+@media (min-width: 701px) { body:not([data-zen="1"]) .test-badge { top: calc(var(--sat) + 12px); } }
 @media (max-width: 700px) { body:not([data-zen="1"]) .test-badge { top: calc(var(--sat) + 150px); } }
 @keyframes blink { 50% { opacity: .35; } }
 

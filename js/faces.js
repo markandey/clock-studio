@@ -867,69 +867,84 @@
   /* =====================================================================
      13. NOVELTY SPLIT — playful minimalist line-art clock whose legs are the hands
      ===================================================================== */
-  // Leg drawn pointing up from the hip joint at (0,0); foot kicks to the left.
-function legPath(len) {
-    const L = len;     // hip -> sole
-    const w = 20;      // half width of the leg
-    const P = (x, y) => f2(x) + " " + f2(y);
+  // Leg drawn pointing up from the hip joint at (0,0); coordinates are fractions of the
+  // hip->toe length L. Fuller rounded thigh at the hip, tapering to a slender ankle and a
+  // pointed foot that kicks slightly to one side. mirror=true flips it horizontally.
+  function nsLegPath(L, mirror) {
+    const sx = mirror ? -1 : 1;
+    const P = (x, y) => f2(sx * x * L) + " " + f2(y * L);
+    const C = (a, b, c, d, e, f) => "C " + P(a, b) + " " + P(c, d) + " " + P(e, f);
     return [
-      "M " + P(-w, 4),
-      "L " + P(-w, -L + 62),
-      // back of the heel
-      "C " + P(-w, -L + 30) + " " + P(-w - 4, -L + 12) + " " + P(-w - 14, -L + 6),
-      "L " + P(-w - 14, -L),
-      // heel bottom corner -> sole -> toe
-      "L " + P(-w - 84, -L),
-      "C " + P(-w - 108, -L) + " " + P(-w - 114, -L + 16) + " " + P(-w - 106, -L + 36),
-      // toe top curving back to the instep
-      "C " + P(-w - 98, -L + 54) + " " + P(-w - 72, -L + 56) + " " + P(-w - 48, -L + 52),
-      "C " + P(-w - 24, -L + 42) + " " + P(-w - 6, -L + 36) + " " + P(w - 2, -L + 30),
-      // outer shin down to the hip
-      "L " + P(w, -L + 70),
-      "L " + P(w, 4),
-      "C " + P(w, 24) + " " + P(-w, 24) + " " + P(-w, 4),
+      "M " + P(-0.10, 0.06),
+      C(-0.22, 0.05, -0.275, -0.05, -0.265, -0.17),
+      C(-0.258, -0.27, -0.225, -0.35, -0.195, -0.43),
+      C(-0.165, -0.51, -0.14, -0.58, -0.125, -0.65),
+      C(-0.117, -0.71, -0.122, -0.76, -0.14, -0.81),
+      C(-0.165, -0.86, -0.20, -0.905, -0.225, -0.95),
+      C(-0.24, -0.978, -0.228, -1.0, -0.20, -1.0),
+      C(-0.17, -1.0, -0.145, -0.982, -0.128, -0.955),
+      C(-0.095, -0.91, -0.06, -0.87, -0.028, -0.83),
+      C(0.0, -0.775, 0.015, -0.71, 0.03, -0.64),
+      C(0.055, -0.55, 0.085, -0.46, 0.115, -0.38),
+      C(0.15, -0.29, 0.19, -0.21, 0.205, -0.13),
+      C(0.222, -0.04, 0.17, 0.045, 0.09, 0.058),
+      C(0.03, 0.066, -0.04, 0.066, -0.10, 0.06),
       "Z",
     ].join(" ");
   }
+  function nsToePath(L, mirror) {
+    const sx = mirror ? -1 : 1;
+    const P = (x, y) => f2(sx * x * L) + " " + f2(y * L);
+    return "M " + P(-0.165, -0.965) + " C " + P(-0.145, -0.95) + " " + P(-0.125, -0.935) + " " + P(-0.105, -0.925);
+  }
+  const NS_MIN_LEN = 345, NS_HOUR_LEN = Math.round(345 * 0.72), NS_HIP_R = 52;
   const novelty = {
-    id: "novelty", name: "Novelty Split", kind: "analog", bg: "#b3a4b3", readout: true,
+    id: "novelty", name: "Novelty Split", kind: "analog", bg: "#a88fa8", readout: true,
     mount(host) {
       const s = dialSvg(host); this.svg = s;
-      const TAUPE = "#a68b74", INK = "#141414";
-      svg("circle", { cx: 500, cy: 500, r: 470, fill: "#ffffff" }, s);
-      // 12-segment bezel: boundaries halfway between numerals
+      const TAUPE = "#9a8272", INK = "#111111", DIAL = "#f8f8f6";
+      svg("circle", { cx: 500, cy: 500, r: 475, fill: TAUPE }, s);
+      svg("circle", { cx: 500, cy: 500, r: 400, fill: DIAL }, s);
+      // 12-segment bezel: dividers halfway between numerals, no numerals in the bezel
       for (let i = 0; i < 12; i++) {
-        const a0 = i * 30 - 15, a1 = i * 30 + 15;
-        const R1 = 470, R0 = 372;
-        const [x1, y1] = pt(500, 500, R1, a0), [x2, y2] = pt(500, 500, R1, a1);
-        const [x3, y3] = pt(500, 500, R0, a1), [x4, y4] = pt(500, 500, R0, a0);
-        svg("path", { d: "M" + f2(x1) + " " + f2(y1) + " A" + R1 + " " + R1 + " 0 0 1 " + f2(x2) + " " + f2(y2) + " L" + f2(x3) + " " + f2(y3) + " A" + R0 + " " + R0 + " 0 0 0 " + f2(x4) + " " + f2(y4) + " Z",
-          fill: TAUPE, stroke: INK, "stroke-width": 5, "stroke-linejoin": "round" }, s);
+        const a = (i * 30 + 15) * Math.PI / 180;
+        svg("line", { x1: f2(500 + 400 * Math.sin(a)), y1: f2(500 - 400 * Math.cos(a)), x2: f2(500 + 475 * Math.sin(a)), y2: f2(500 - 475 * Math.cos(a)), stroke: INK, "stroke-width": 10 }, s);
       }
-      svg("circle", { cx: 500, cy: 500, r: 470, fill: "none", stroke: INK, "stroke-width": 6 }, s);
-      svg("circle", { cx: 500, cy: 500, r: 372, fill: "none", stroke: INK, "stroke-width": 5 }, s);
+      svg("circle", { cx: 500, cy: 500, r: 475, fill: "none", stroke: INK, "stroke-width": 12 }, s);
+      svg("circle", { cx: 500, cy: 500, r: 400, fill: "none", stroke: INK, "stroke-width": 11 }, s);
+      // numerals inside the white dial
       for (let n = 1; n <= 12; n++) {
-        const [x, y] = pt(500, 500, 421, n * 30);
-        const tx = svg("text", { x: f2(x), y: f2(y), "text-anchor": "middle", "dominant-baseline": "central", "font-family": "Inter, sans-serif", "font-weight": 600, "font-size": 62, fill: INK }, s);
+        const [x, y] = pt(500, 500, 355, n * 30);
+        const tx = svg("text", { x: f2(x), y: f2(y), "text-anchor": "middle", "dominant-baseline": "central", "font-family": "Inter, sans-serif", "font-weight": 600, "font-size": 55, fill: "#1a1a1a" }, s);
         tx.textContent = String(n);
       }
-      // legs: hour = shorter leg, minute = longer leg
-      const mk = (len) => {
-        const g = svg("g", {}, s);
-        svg("path", { d: legPath(len), fill: "#ffffff", stroke: INK, "stroke-width": 7, "stroke-linejoin": "round", "stroke-linecap": "round" }, g);
-        // little toe line
-        return g;
-      };
-      this.hourLeg = mk(262);
-      this.minLeg = mk(340);
-      // hip joint
-      svg("circle", { cx: 500, cy: 500, r: 27, fill: "#ffffff", stroke: INK, "stroke-width": 7 }, s);
-      svg("circle", { cx: 500, cy: 500, r: 8, fill: INK }, s);
+      // legs: hour = shorter leg (mirrored), minute = longer leg
+      this.hourD = nsLegPath(NS_HOUR_LEN, true);
+      this.minD = nsLegPath(NS_MIN_LEN, false);
+      // pass 1: all outlines (dark fill + thick dark stroke)
+      const outline = svg("g", { id: "ns-outline", fill: INK, stroke: INK, "stroke-width": 20, "stroke-linejoin": "round", "stroke-linecap": "round" }, s);
+      this.hourOut = svg("path", { d: this.hourD }, outline);
+      this.minOut = svg("path", { d: this.minD }, outline);
+      svg("circle", { cx: 500, cy: 500, r: NS_HIP_R }, outline);
+      // pass 2: all fills on top, so the legs merge seamlessly at the hip
+      const fill = svg("g", { id: "ns-fill", fill: DIAL, stroke: "none" }, s);
+      this.hourFill = svg("path", { d: this.hourD }, fill);
+      this.minFill = svg("path", { d: this.minD }, fill);
+      svg("circle", { cx: 500, cy: 500, r: NS_HIP_R }, fill);
+      // tiny toe accents
+      this.hourToe = svg("path", { d: nsToePath(NS_HOUR_LEN, true), fill: "none", stroke: INK, "stroke-width": 6, "stroke-linecap": "round" }, s);
+      this.minToe = svg("path", { d: nsToePath(NS_MIN_LEN, false), fill: "none", stroke: INK, "stroke-width": 6, "stroke-linecap": "round" }, s);
     },
     update(t) {
       const sec = t.s + t.ms / 1000, min = t.m + sec / 60, hr = (t.h % 12) + min / 60;
-      this.hourLeg.setAttribute("transform", "translate(500 500) rotate(" + f2(hr * 30) + ")");
-      this.minLeg.setAttribute("transform", "translate(500 500) rotate(" + f2(min * 6) + ")");
+      const ht = "translate(500 500) rotate(" + f2(hr * 30) + ")";
+      const mt = "translate(500 500) rotate(" + f2(min * 6) + ")";
+      this.hourOut.setAttribute("transform", ht);
+      this.hourFill.setAttribute("transform", ht);
+      this.hourToe.setAttribute("transform", ht);
+      this.minOut.setAttribute("transform", mt);
+      this.minFill.setAttribute("transform", mt);
+      this.minToe.setAttribute("transform", mt);
     },
   };
 
