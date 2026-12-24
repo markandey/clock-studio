@@ -244,20 +244,24 @@
   const URSA_MAJOR_LINES = [[0, 1], [1, 2], [2, 3], [3, 0], [3, 4], [4, 5], [5, 6]];
   const DUBHE_RA_DEG = 11.062 * 15;
 
-  // Counter-clockwise angle from the top of the screen for a star at J2000 RA.
-  // Projection ang = ra - lst puts the star at screen (sin(ang), cos(ang)) with +y downward,
-  // so the CCW-from-top angle is lst - ra. As LST advances, this angle increases (stars move CCW).
-  function pointerCcwDeg(lstDeg) {
-    return mod(lstDeg - DUBHE_RA_DEG, 360);
+  // Star projection: ang = ra - lst, screen point (cx + r*sin(ang), cy + r*cos(ang)).
+  // As LST advances, ang decreases, so the sky (and Ursa Major's arrow) sweeps CLOCKWISE.
+  // The night hour ring uses this same convention: hour h sits at angMidnight - h * sidereal deg per hour.
+  // The gold arrow is the rim point of the Merak→Dubhe line extended past Merak.
+  // That rim angle is a constant -1.841° from Dubhe's own projected angle.
+  const ARROW_ANG_OFFSET = -1.841 * RAD;
+  // Sidereal degrees per clock hour (360.98564736629 / 24).
+  const SIDEREAL_DEG_PER_HOUR = 15.041068640262;
+  function pointerAng(lstDeg) {
+    return (DUBHE_RA_DEG - lstDeg) * RAD + ARROW_ANG_OFFSET;
   }
-  function localMidnight(date) {
+  function localClockMidnight(date) {
     const d = new Date(date.getTime());
     d.setHours(0, 0, 0, 0);
     return d;
   }
-  function ccwPoint(cx, cy, r, betaDeg) {
-    const b = betaDeg * RAD;
-    return { x: cx - Math.sin(b) * r, y: cy - Math.cos(b) * r };
+  function starPoint(cx, cy, r, ang) {
+    return { x: cx + r * Math.sin(ang), y: cy + r * Math.cos(ang) };
   }
 
   /* ---------------- Simplified Offline World Continents (lon, lat polygons) ---------------- */
@@ -696,10 +700,11 @@
       }
 
       // 4. Daytime Sleek 3D Cylindrical Brass Pole + Real 3D Shadow
-      const poleLift = 1 - smoothstep(0.0, 0.56, mirrorOpen);
-      if (poleLift > 0.01) {
-        this.drawPoleAndShadow(ctx, cam, astro, sunX, sunY, sunZ, dayFactor, goldenFactor, poleLift);
-      }
+      // The brass pole stays in place day and night; only its shadow follows daylight.
+      this.drawPoleAndShadow(ctx, cam, astro, sunX, sunY, sunZ, dayFactor, goldenFactor, 1);
+
+      // Small sun disc opposite the pole's shadow, on the outer rim track.
+      this.drawSunMarker(ctx, cam, astro, goldenFactor);
 
       ctx.restore();
     },
@@ -890,13 +895,12 @@
         ctx.lineWidth = 1.0;
         ctx.stroke();
 
-        const mid = localMidnight(t.date);
-        const lstMid = computeAstronomy(mid, this.loc.lat, this.loc.lon).lstDeg;
-        const betaMid = pointerCcwDeg(lstMid);
+        const mid = localClockMidnight(t.date);
+        const angMid = pointerAng(computeAstronomy(mid, this.loc.lat, this.loc.lon).lstDeg);
         for (let h = 0; h < 24; h++) {
-          const beta = betaMid + h * 15;
-          const pTick0 = ccwPoint(cx, cy, R * 0.842, beta);
-          const pTick1 = ccwPoint(cx, cy, R * 0.858, beta);
+          const angH = angMid - h * SIDEREAL_DEG_PER_HOUR * RAD;
+          const pTick0 = starPoint(cx, cy, R * 0.842, angH);
+          const pTick1 = starPoint(cx, cy, R * 0.858, angH);
           const major = h % 3 === 0;
           ctx.strokeStyle = major ? "rgba(236, 206, 140, 0.85)" : "rgba(206, 180, 126, 0.55)";
           ctx.lineWidth = major ? 1.5 : 0.9;
@@ -905,7 +909,7 @@
           ctx.lineTo(pTick1.x, pTick1.y);
           ctx.stroke();
 
-          const pNum = ccwPoint(cx, cy, R * 0.812, beta);
+          const pNum = starPoint(cx, cy, R * 0.812, angH);
           const fs = Math.max(8, Math.round(R * 0.048));
           ctx.font = "700 " + fs + "px Inter, system-ui, sans-serif";
           ctx.textAlign = "center";
@@ -1053,6 +1057,60 @@
       ctx.fill();
     },
 
+
+    drawSunMarker(ctx, cam, astro, goldenFactor) {
+      const { cx, cy, R } = cam;
+      const vis = smoothstep(-1.0, 1.2, astro.altDeg);
+      if (vis <= 0.01) return;
+      // Horizontal sun direction: azimuth from north, clockwise. Opposite the shadow.
+      const dx = Math.sin(astro.az);
+      const dy = Math.cos(astro.az);
+      const rr = R * 0.995;
+      const sx = cx + dx * rr;
+      const sy = cy - dy * rr;
+      const day = smoothstep(-0.5, 18, astro.altDeg);
+      const amber = clamp(goldenFactor + (1 - day) * 0.85, 0, 1);
+      const cr = 255;
+      const cg = Math.round(lerp(168, 214, day) - amber * 18);
+      const cb = Math.round(lerp(64, 96, day) - amber * 10);
+      const discR = Math.max(4.2, R * 0.028);
+
+      ctx.save();
+      ctx.globalAlpha = vis;
+      const halo = ctx.createRadialGradient(sx, sy, discR * 0.4, sx, sy, discR * 2.3);
+      halo.addColorStop(0, "rgba(" + cr + "," + cg + "," + cb + ",0.42)");
+      halo.addColorStop(1, "rgba(" + cr + "," + cg + "," + cb + ",0)");
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(sx, sy, discR * 2.3, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = "rgba(" + cr + "," + Math.min(255, cg + 12) + "," + cb + ",0.9)";
+      ctx.lineWidth = Math.max(1, R * 0.006);
+      ctx.lineCap = "round";
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4;
+        const r0 = discR * 1.32, r1 = discR * (i % 2 === 0 ? 1.85 : 1.68);
+        ctx.beginPath();
+        ctx.moveTo(sx + Math.cos(a) * r0, sy + Math.sin(a) * r0);
+        ctx.lineTo(sx + Math.cos(a) * r1, sy + Math.sin(a) * r1);
+        ctx.stroke();
+      }
+
+      const disc = ctx.createRadialGradient(sx - discR * 0.3, sy - discR * 0.35, discR * 0.1, sx, sy, discR);
+      disc.addColorStop(0, "rgb(255, 248, 214)");
+      disc.addColorStop(0.55, "rgb(" + cr + "," + Math.min(255, cg + 16) + "," + Math.min(255, cb + 20) + ")");
+      disc.addColorStop(1, "rgb(" + Math.round(cr * 0.86) + "," + Math.round(cg * 0.78) + "," + Math.round(cb * 0.7) + ")");
+      ctx.fillStyle = disc;
+      ctx.beginPath();
+      ctx.arc(sx, sy, discR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "rgba(120, 78, 18, 0.55)";
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+      ctx.restore();
+    },
+
     drawNightMirrorAndIris(ctx, cam, t, astro, mirrorOpen, currentMonth, sunX, sunY) {
       const { cx, cy, R } = cam;
       const apertureR = 0.77;
@@ -1063,6 +1121,8 @@
       ctx.beginPath();
       ctx.arc(cx, cy, R * apertureR, 0, Math.PI * 2);
       ctx.clip();
+      // Smooth daylight <-> night crossfade instead of a mechanical shutter.
+      ctx.globalAlpha = smoothstep(0.0, 1.0, mirrorOpen);
 
       // 1. Plain Flat Deep Dark Background (zero nebula wash, zero glare)
       ctx.fillStyle = "#06070a";
@@ -1146,10 +1206,11 @@
         for (let m = 1; m <= 12; m++) {
           const rm0 = rInner + (m - 1) * stepR;
           const rm1 = rInner + m * stepR;
-          const sample = m === currentMonth ? localMidnight(t.date) : new Date(year, m - 1, 15, 0, 0, 0, 0);
-          const beta = pointerCcwDeg(computeAstronomy(sample, this.loc.lat, this.loc.lon).lstDeg);
-          const p0 = ccwPoint(cx, cy, R * rm0, beta);
-          const p1 = ccwPoint(cx, cy, R * rm1, beta);
+          const sampleDay = m === currentMonth ? t.date : new Date(year, m - 1, 15, 12, 0, 0, 0);
+          const sample = localClockMidnight(sampleDay);
+          const angM = pointerAng(computeAstronomy(sample, this.loc.lat, this.loc.lon).lstDeg);
+          const p0 = starPoint(cx, cy, R * rm0, angM);
+          const p1 = starPoint(cx, cy, R * rm1, angM);
           const isCur = m === currentMonth;
           ctx.strokeStyle = isCur
             ? ("rgba(236, 196, 96, " + (0.95 * starVis) + ")")
@@ -1162,13 +1223,13 @@
         }
 
         // Hour ticks on the highlighted current-month ring, aligned with the outer nocturnal numerals
-        const betaMid = pointerCcwDeg(computeAstronomy(localMidnight(t.date), this.loc.lat, this.loc.lon).lstDeg);
+        const angMid = pointerAng(computeAstronomy(localClockMidnight(t.date), this.loc.lat, this.loc.lon).lstDeg);
         const cur0 = rInner + (currentMonth - 1) * stepR;
         const cur1 = rInner + currentMonth * stepR;
         for (let h = 0; h < 24; h++) {
-          const beta = betaMid + h * 15;
-          const p0 = ccwPoint(cx, cy, R * (cur0 + stepR * 0.12), beta);
-          const p1 = ccwPoint(cx, cy, R * (cur1 - stepR * 0.12), beta);
+          const angH = angMid - h * SIDEREAL_DEG_PER_HOUR * RAD;
+          const p0 = starPoint(cx, cy, R * (cur0 + stepR * 0.12), angH);
+          const p1 = starPoint(cx, cy, R * (cur1 - stepR * 0.12), angH);
           ctx.strokeStyle = "rgba(232, 190, 92, " + ((h % 3 === 0 ? 0.9 : 0.55) * starVis) + ")";
           ctx.lineWidth = h % 3 === 0 ? 1.6 : 1.0;
           ctx.beginPath();
@@ -1267,48 +1328,6 @@
           }
         }
 
-      }
-
-      // 5. Preserved Smooth 8-Blade Overlapping Antique Brass Mechanical Iris Diaphragm
-      if (irisOpen < 0.995) {
-        const blades = 8;
-        const step = (Math.PI * 2) / blades;
-        const twist = lerp(0.0, 0.72, irisOpen);
-        const rOut = R * (apertureR + 0.05);
-        const rIn = R * Math.max(0.002, holeR);
-        for (let i = 0; i < blades; i++) {
-          const a0 = i * step + twist;
-          const a1 = a0 + step * 1.18;
-          const aIn0 = a0 + 0.24;
-          const aIn1 = a0 + step + 0.24;
-
-          ctx.beginPath();
-          ctx.arc(cx, cy, rOut, a0, a1, false);
-          ctx.lineTo(cx + Math.cos(aIn1) * rIn, cy + Math.sin(aIn1) * rIn);
-          ctx.lineTo(cx + Math.cos(aIn0) * rIn, cy + Math.sin(aIn0) * rIn);
-          ctx.closePath();
-
-          const pG0x = cx + Math.cos(a0) * rOut, pG0y = cy + Math.sin(a0) * rOut;
-          const pLeaf1x = cx + Math.cos(aIn1) * rIn, pLeaf1y = cy + Math.sin(aIn1) * rIn;
-          const shade = 0.70 + 0.30 * Math.cos(a0 - Math.atan2(-sunY, sunX));
-          const bg = ctx.createLinearGradient(pG0x, pG0y, pLeaf1x, pLeaf1y);
-          bg.addColorStop(0, "rgb(" + Math.round(176 * shade) + "," + Math.round(142 * shade) + "," + Math.round(80 * shade) + ")");
-          bg.addColorStop(0.55, "rgb(" + Math.round(126 * shade) + "," + Math.round(98 * shade) + "," + Math.round(52 * shade) + ")");
-          bg.addColorStop(1, "rgb(" + Math.round(84 * shade) + "," + Math.round(64 * shade) + "," + Math.round(34 * shade) + ")");
-          ctx.fillStyle = bg;
-          ctx.fill();
-          ctx.strokeStyle = "rgba(24, 18, 8, 0.78)";
-          ctx.lineWidth = 1.15;
-          ctx.stroke();
-
-          // Tiny brass pivot rivet near outer rim of each leaf
-          const pRivX = cx + Math.cos(a0 + 0.16) * R * (apertureR - 0.055);
-          const pRivY = cy + Math.sin(a0 + 0.16) * R * (apertureR - 0.055);
-          ctx.fillStyle = "rgba(235, 202, 134, 0.55)";
-          ctx.beginPath();
-          ctx.arc(pRivX, pRivY, Math.max(1.3, R * 0.007), 0, Math.PI * 2);
-          ctx.fill();
-        }
       }
 
       ctx.restore(); // end mirror aperture clip
