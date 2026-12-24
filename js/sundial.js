@@ -686,7 +686,7 @@
       // 2. Flat Face-On Circular Sundial Plate (Outer Brass Bezel + Carved Travertine + Decimal 1-12 + 12-Month Rings)
       this.drawDialPlate(ctx, cam, astro, sunX, sunY, dayFactor, goldenFactor, mirrorOpen, currentMonth);
 
-      // 3. Nighttime Plain Dark Mirror + 12-Month Rings (Numberless) + Ursa Minor Time Marker + 11 Faded Constellations + 8-Blade Brass Iris
+      // 3. Nighttime Plain Dark Mirror + 12-Month Rings + Ursa Minor Time Marker + 11 Faded Constellations + 8-Blade Brass Iris
       if (mirrorOpen > 0.005) {
         this.drawNightMirrorAndIris(ctx, cam, t, astro, mirrorOpen, currentMonth, sunX, sunY);
       }
@@ -863,19 +863,27 @@
         }
       }
 
-      // 12 clean numberless clock-hour rim ticks around the night bezel (visible at night so Ursa Minor's tail reads cleanly)
-      if (mirrorOpen > 0.35) {
-        const tickA = smoothstep(0.35, 0.85, mirrorOpen);
+      // Night bezel: short rim ticks + clean decimal 1–12 clock numerals aligned with Ursa Minor's tail
+      const nightNumA = smoothstep(0.22, 0.78, mirrorOpen);
+      if (nightNumA > 0.02) {
         for (let i = 0; i < 12; i++) {
           const a = (i * 30) * RAD;
           const sx = Math.sin(a), sy = Math.cos(a);
           const major = i % 3 === 0;
-          ctx.strokeStyle = major ? ("rgba(218, 184, 114, " + (0.65 * tickA) + ")") : ("rgba(165, 146, 108, " + (0.32 * tickA) + ")");
-          ctx.lineWidth = major ? 1.8 : 1.0;
+          ctx.strokeStyle = major ? ("rgba(226, 198, 138, " + (0.72 * nightNumA) + ")") : ("rgba(196, 172, 122, " + (0.42 * nightNumA) + ")");
+          ctx.lineWidth = major ? 1.7 : 1.0;
           ctx.beginPath();
-          ctx.moveTo(cx + sx * R * (major ? 0.82 : 0.85), cy - sy * R * (major ? 0.82 : 0.85));
-          ctx.lineTo(cx + sx * R * 0.90, cy - sy * R * 0.90);
+          ctx.moveTo(cx + sx * R * 0.905, cy - sy * R * 0.905);
+          ctx.lineTo(cx + sx * R * 0.945, cy - sy * R * 0.945);
           ctx.stroke();
+
+          const decNum = i === 0 ? 12 : i;
+          const fs = Math.max(11, Math.round(R * 0.082));
+          ctx.font = "700 " + fs + "px Inter, system-ui, sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = "rgba(226, 198, 138, " + (0.92 * nightNumA) + ")";
+          ctx.fillText(String(decNum), cx + sx * R * 0.845, cy - sy * R * 0.845);
         }
       }
 
@@ -1031,7 +1039,7 @@
       ctx.fillStyle = "#06070a";
       ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
 
-      // 2. Same 12-Month Concentric Rings in Night Mode (ZERO numbers, current month highlighted in subtle gold/amber)
+      // 2. Same 12-Month Concentric Rings in Night Mode (current month highlighted in subtle gold/amber)
       const starVis = smoothstep(0.18, 0.82, mirrorOpen);
       if (starVis > 0.01) {
         const rInner = 0.15, rOuter = apertureR * 0.95;
@@ -1142,6 +1150,37 @@
           ctx.arc(p.x, p.y, dotR, 0, Math.PI * 2);
           ctx.fill();
         }
+
+        // Night 12-month ring numbers (1–12) along the bottom meridian; current month highlighted
+        const monthNumA = smoothstep(0.35, 0.9, mirrorOpen);
+        if (monthNumA > 0.02) {
+          for (let m = 1; m <= 12; m++) {
+            const rm0 = rInner + (m - 1) * stepR;
+            const rm1 = rInner + m * stepR;
+            const rMid = (rm0 + rm1) * 0.5;
+            const isCur = m === currentMonth;
+            const fs = Math.max(7, Math.round(R * stepR * 0.78));
+            const ly = cy + R * rMid;
+            ctx.font = (isCur ? "800 " : "600 ") + fs + "px Inter, system-ui, sans-serif";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            if (isCur) {
+              const tw = Math.max(fs * 1.15, ctx.measureText(String(m)).width + fs * 0.7);
+              const th = fs * 1.15;
+              ctx.fillStyle = "rgba(214, 164, 58, " + (0.95 * monthNumA) + ")";
+              ctx.beginPath();
+              ctx.roundRect(cx - tw / 2, ly - th / 2, tw, th, th / 2);
+              ctx.fill();
+              ctx.fillStyle = "rgba(22, 16, 8, " + monthNumA + ")";
+            } else {
+              ctx.fillStyle = "rgba(6, 7, 10, " + (0.72 * monthNumA) + ")";
+              ctx.fillRect(cx - fs * 0.7, ly - fs * 0.55, fs * 1.4, fs * 1.1);
+              ctx.fillStyle = "rgba(196, 168, 112, " + (0.78 * monthNumA) + ")";
+            }
+            ctx.fillText(String(m), cx, ly + 0.3);
+          }
+        }
+
       }
 
       // 5. Preserved Smooth 8-Blade Overlapping Antique Brass Mechanical Iris Diaphragm
