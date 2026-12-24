@@ -23,14 +23,15 @@
   /* Day <-> night factors, all driven by the real solar altitude over wide twilight arcs. */
   function twilightFactors(altDeg) {
     return {
-      sky: smootherstep(10, -12, altDeg),      // plate / sky crossfade, golden hour -> indigo -> dark
-      dayDark: smootherstep(6, -10, altDeg),   // outer solar day dial darkening
-      lume: smootherstep(2, -10, altDeg),      // night sidereal dial lume charge-up
-      stars: smootherstep(1, -11, altDeg),     // stars emerging / washed away
-      uma: smootherstep(1, -8, altDeg),        // brightest stars (Ursa Major) emerge first
-      shadow: smootherstep(-1, 8, altDeg),     // pole shadow softens and fades
-      sun: smootherstep(-1.5, 4, altDeg),      // sun marker warms and fades out
-      golden: smootherstep(-7, -1.5, altDeg) * (1 - smootherstep(3, 11, altDeg)), // warm amber bump around sunset/sunrise
+      sky: smootherstep(14, -16, altDeg),      // plate / sky crossfade, golden hour -> indigo -> dark
+      dayDark: smootherstep(10, -14, altDeg),  // outer solar day dial + pole darkening
+      lume: smootherstep(6, -14, altDeg),      // night lume charge-up (glow in the dark)
+      stars: smootherstep(2, -15, altDeg),     // faint stars emerging / washed away
+      uma: smootherstep(4, -11, altDeg),       // brightest stars (Ursa Major) emerge first
+      shadow: smootherstep(-2, 10, altDeg),    // pole shadow softens and fades
+      sun: smootherstep(-2, 6, altDeg),        // sun marker warms and fades out
+      golden: smootherstep(-9, -2, altDeg) * (1 - smootherstep(3, 14, altDeg)), // warm amber bump around sunset/sunrise
+      moon: smootherstep(10, -6, altDeg),      // moon emblem fades in as daylight fades
     };
   }
   const pad2 = (n) => String(Math.floor(Math.abs(n))).padStart(2, "0");
@@ -100,6 +101,7 @@
 
     const sinDec = Math.sin(eps) * Math.sin(lambda);
     const dec = Math.asin(clamp(sinDec, -1, 1));
+    const sunRa = Math.atan2(Math.cos(eps) * Math.sin(lambda), Math.cos(lambda));
 
     const y = Math.tan(eps / 2) * Math.tan(eps / 2);
     const L0r = L0 * RAD;
@@ -147,9 +149,351 @@
     return {
       JD, decDeg: dec * DEG, EoT, solarHours, Hdeg,
       altDeg, azDeg, alt, az: azDeg * RAD,
+      sunLonDeg: mod(lambda * DEG, 360), sunRa,
       sunriseSolar, sunsetSolar, polar,
       lstDeg, lstHours, subSolarLon,
     };
+  }
+
+
+  /* ---------------- Moon: low-precision Meeus position, phase & high-res texture (offline) ---------------- */
+  function computeMoon(date, latDeg, lonDeg, astro) {
+    const JD = date.getTime() / 86400000 + 2440587.5;
+    const T = (JD - 2451545.0) / 36525.0;
+    const Lp = mod(218.3164477 + 481267.88123421 * T, 360);
+    const D = mod(297.8501921 + 445267.1114034 * T, 360);
+    const M = mod(357.5291092 + 35999.0502909 * T, 360);
+    const Mp = mod(134.9633964 + 477198.8675055 * T, 360);
+    const F = mod(93.2720950 + 483202.0175233 * T, 360);
+    const r = RAD;
+    const lon = Lp
+      + 6.288774 * Math.sin(Mp * r) + 1.274027 * Math.sin((2 * D - Mp) * r) + 0.658314 * Math.sin(2 * D * r)
+      + 0.213618 * Math.sin(2 * Mp * r) - 0.185116 * Math.sin(M * r) - 0.114332 * Math.sin(2 * F * r)
+      + 0.058793 * Math.sin((2 * D - 2 * Mp) * r) + 0.057066 * Math.sin((2 * D - M - Mp) * r) + 0.053322 * Math.sin((2 * D + Mp) * r)
+      + 0.045758 * Math.sin((2 * D - M) * r) - 0.040923 * Math.sin((M - Mp) * r) - 0.034720 * Math.sin(D * r)
+      - 0.030383 * Math.sin((M + Mp) * r) + 0.015327 * Math.sin((2 * D - 2 * F) * r) - 0.012528 * Math.sin((Mp + 2 * F) * r)
+      + 0.010980 * Math.sin((Mp - 2 * F) * r) + 0.010675 * Math.sin((4 * D - Mp) * r) + 0.010034 * Math.sin(3 * Mp * r)
+      + 0.008548 * Math.sin((4 * D - 2 * Mp) * r);
+    const lat = 5.128122 * Math.sin(F * r) + 0.280602 * Math.sin((Mp + F) * r) + 0.277693 * Math.sin((Mp - F) * r)
+      + 0.173237 * Math.sin((2 * D - F) * r) + 0.055413 * Math.sin((2 * D - Mp + F) * r) + 0.046271 * Math.sin((2 * D - Mp - F) * r)
+      + 0.032573 * Math.sin((2 * D + F) * r) + 0.017198 * Math.sin((2 * Mp + F) * r) + 0.009266 * Math.sin((2 * D + Mp - F) * r)
+      + 0.008822 * Math.sin((2 * Mp - F) * r);
+    const distKm = 385000.56 - 20905.355 * Math.cos(Mp * r) - 3699.111 * Math.cos((2 * D - Mp) * r) - 2955.968 * Math.cos(2 * D * r)
+      - 569.925 * Math.cos(2 * Mp * r) + 246.158 * Math.cos((2 * D - 2 * Mp) * r) - 204.586 * Math.cos((2 * D - M) * r);
+
+    const eps = (23.4392911 - 0.0130042 * T) * r;
+    const lam = lon * r, bet = lat * r;
+    const ra = Math.atan2(Math.sin(lam) * Math.cos(eps) - Math.tan(bet) * Math.sin(eps), Math.cos(lam));
+    const dec = Math.asin(clamp(Math.sin(bet) * Math.cos(eps) + Math.cos(bet) * Math.sin(eps) * Math.sin(lam), -1, 1));
+
+    const H = (astro.lstDeg * r) - ra;
+    const phi = latDeg * r;
+    const sinAlt = Math.sin(phi) * Math.sin(dec) + Math.cos(phi) * Math.cos(dec) * Math.cos(H);
+    const alt = Math.asin(clamp(sinAlt, -1, 1));
+    const cosAlt = Math.max(1e-6, Math.cos(alt));
+    const sinAz = -Math.cos(dec) * Math.sin(H) / cosAlt;
+    const cosAz = (Math.sin(dec) - Math.sin(phi) * sinAlt) / (Math.max(1e-6, Math.cos(phi)) * cosAlt);
+    const azDeg = mod(Math.atan2(sinAz, cosAz) * DEG, 360);
+    // Topocentric altitude correction (horizontal parallax)
+    const hp = Math.asin(clamp(6378.14 / distKm, -1, 1));
+    const altTopo = alt * DEG - hp * DEG * Math.cos(alt);
+
+    // Phase: elongation from the Sun, illuminated fraction, waxing/waning
+    const sunLon = Math.atan2(Math.cos(eps) * Math.sin(astro.sunLambda ?? 0), Math.cos(astro.sunLambda ?? 0));
+    const elong = mod(lon - (astro.sunLonDeg ?? 0), 360); // 0 new, 90 first quarter, 180 full, 270 last quarter
+    const psi = Math.acos(clamp(Math.cos(bet) * Math.cos(elong * r), -1, 1));
+    const illum = (1 + Math.cos(Math.PI - psi)) / 2;
+    // Position angle of the bright limb (from north toward east)
+    const sunRa = astro.sunRa ?? 0, sunDec = astro.decDeg * RAD;
+    const chi = Math.atan2(Math.cos(sunDec) * Math.sin(sunRa - ra),
+      Math.sin(sunDec) * Math.cos(dec) - Math.cos(sunDec) * Math.sin(dec) * Math.cos(sunRa - ra));
+    // Parallactic angle: rotates celestial north toward the zenith
+    const q = Math.atan2(Math.sin(H), Math.tan(phi) * Math.cos(dec) - Math.sin(dec) * Math.cos(H));
+    return { altDeg: altTopo, azDeg, illum, elong, waxing: elong < 180, chi, q, distKm, lonDeg: lon, latDeg: lat,
+      sunAzDeg: astro.azDeg, sunAltDeg: astro.altDeg };
+  }
+
+  // Real NASA LRO near-side mosaic (public domain), pre-cropped to the limb with an anti-aliased
+  // circular alpha mask. Loaded once, cached in memory; the procedural texture is only a fallback
+  // if the photo cannot be loaded.
+  const MOON_PHOTO_SRC = "./assets/moon-nearside.webp";
+  let moonPhoto = null;
+  let moonPhotoState = "idle";
+  function loadMoonPhoto() {
+    if (moonPhotoState !== "idle" || typeof Image === "undefined") return;
+    moonPhotoState = "loading";
+    const img = new Image();
+    img.decoding = "async";
+    img.onload = () => {
+      const c = document.createElement("canvas");
+      c.width = img.naturalWidth || 512;
+      c.height = img.naturalHeight || 512;
+      const g = c.getContext("2d");
+      g.drawImage(img, 0, 0);
+      moonPhoto = c;
+      moonPhotoState = "ready";
+    };
+    img.onerror = () => { moonPhotoState = "error"; };
+    img.src = MOON_PHOTO_SRC;
+  }
+
+  // High-resolution near-side lunar texture, rendered once to an offscreen canvas.
+  // Procedural and fully offline: albedo map in selenographic coordinates (north up, east right),
+  // with the real maria outlines, named craters with rim highlights and floor shadows,
+  // Tycho / Copernicus / Kepler ray systems, highland crater fields and subtle limb shading.
+  function createMoonTexture(size) {
+    const c = document.createElement("canvas");
+    c.width = size; c.height = size;
+    const g = c.getContext("2d");
+    const img = g.createImageData(size, size);
+    const data = img.data;
+    const hash = (x, y) => {
+      let h = Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263);
+      h = Math.imul(h ^ (h >>> 13), 1274126177);
+      h ^= h >>> 16;
+      return (h >>> 0) / 4294967296;
+    };
+    const vnoise = (x, y) => {
+      const xi = Math.floor(x), yi = Math.floor(y);
+      const xf = x - xi, yf = y - yi;
+      const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+      const a = hash(xi, yi), b = hash(xi + 1, yi), cc = hash(xi, yi + 1), d = hash(xi + 1, yi + 1);
+      return lerp(lerp(a, b, u), lerp(cc, d, u), v);
+    };
+    const fbm = (x, y, oct) => {
+      let s = 0, amp = 0.5, f = 1, norm = 0;
+      for (let i = 0; i < oct; i++) { s += amp * vnoise(x * f, y * f); norm += amp; amp *= 0.5; f *= 2.07; }
+      return s / norm;
+    };
+    // Near-side maria as unions of lobes: [lon, lat, radius deg, elongation, rotation]
+    // darkness is per mare.
+    const maria = [
+      { dark: 0.50, lobes: [[-16, 33, 16.5, 1.08, 0.2], [-24, 38, 9, 1.2, 0.4], [-8, 27, 8, 1.1, 0], [-20, 24, 7, 1.3, 0.6], [-30, 30, 6, 1, 0]] }, // Imbrium
+      { dark: 0.52, lobes: [[18, 28, 9.5, 1.0, 0], [22, 22, 5, 1.2, 0.5], [13, 33, 5, 1, 0]] }, // Serenitatis
+      { dark: 0.50, lobes: [[31, 8.5, 8.5, 1.25, 0.35], [24, 11, 5, 1.1, 0], [36, 4, 5, 1, 0], [28, 15, 4.5, 1.2, 0.8]] }, // Tranquillitatis
+      { dark: 0.60, lobes: [[59.5, 17, 7.2, 1.25, 0.1]] }, // Crisium
+      { dark: 0.44, lobes: [[51.5, -7.5, 8.5, 1.35, 0.25], [48, 1, 4.5, 1.2, 0], [55, -14, 4, 1, 0]] }, // Fecunditatis
+      { dark: 0.46, lobes: [[35.5, -15.5, 4.6, 1.0, 0], [34, -21, 3, 1, 0]] }, // Nectaris
+      { dark: 0.42, lobes: [[-57, 19, 15, 1.7, 0.15], [-62, 5, 12, 1.3, 0], [-52, 33, 9, 1.2, 0.3], [-45, 10, 7, 1.3, 0.5], [-68, 30, 7, 1, 0], [-40, 18, 5, 1, 0], [-58, -8, 7, 1.2, 0]] }, // Procellarum
+      { dark: 0.42, lobes: [[-17, -21, 9.5, 1.15, 0], [-12, -14, 5, 1.2, 0.4], [-22, -28, 5, 1, 0]] }, // Nubium
+      { dark: 0.50, lobes: [[-38.6, -24, 5.2, 1.05, 0]] }, // Humorum
+      { dark: 0.40, lobes: [[-1, 56, 7, 3.2, 0.05], [-22, 57, 6, 2.6, -0.1], [20, 55, 6, 2.8, 0.1], [36, 52, 4, 2.0, 0.3], [-38, 55, 4, 2.0, -0.2]] }, // Frigoris
+      { dark: 0.40, lobes: [[23, 13, 4, 1.2, 0]] }, // Vaporum
+      { dark: 0.36, lobes: [[-3, 12, 3.5, 1.1, 0]] }, // Sinus Medii
+      { dark: 0.36, lobes: [[15, -3, 3.5, 1.4, 0.3]] }, // Asperitatis
+      { dark: 0.34, lobes: [[-31, 8, 5, 1.3, 0.2]] }, // Insularum
+      { dark: 0.38, lobes: [[40, 47, 3.5, 1.3, 0]] }, // Somniorum
+      { dark: 0.46, lobes: [[69, -15, 4, 1.2, 0]] }, // Smythii edge
+      { dark: 0.42, lobes: [[-35, -15, 4, 1.4, 0.5]] }, // Cognitum
+    ];
+    // Craters: [lon, lat, radius deg, depth, rim brightness, rays, darkFloor]
+    const craters = [
+      [-11.2, -43.3, 2.9, 0.42, 0.75, 1.0, 0],   // Tycho
+      [-20.0, 9.7, 3.1, 0.36, 0.6, 0.7, 0],     // Copernicus
+      [-38.0, 8.1, 1.5, 0.3, 0.5, 0.55, 0],     // Kepler
+      [-47.4, 23.7, 1.5, 0.3, 0.9, 0.6, 0],     // Aristarchus
+      [-9.4, 51.6, 3.3, 0.3, 0.3, 0, 1],        // Plato
+      [-3.7, -9.2, 1.9, 0.28, 0.3, 0, 0],       // Alphonsus
+      [-4.5, -13.3, 1.6, 0.26, 0.28, 0, 0],     // Arzachel
+      [-2.4, -5.4, 2.2, 0.26, 0.28, 0, 0],      // Ptolemaeus
+      [44.4, -16.7, 2.3, 0.28, 0.35, 0.15, 0],  // Langrenus
+      [49.0, 1.5, 1.6, 0.24, 0.25, 0, 0],       // Taruntius
+      [17.5, 51.0, 2.2, 0.26, 0.28, 0, 0],      // Aristoteles
+      [11.3, 49.0, 1.8, 0.24, 0.25, 0, 0],      // Eudoxus
+      [-58.0, -43.0, 2.6, 0.26, 0.3, 0.1, 0.5], // Schickard
+      [-1.0, -33.1, 2.2, 0.26, 0.25, 0, 0],     // Maginus
+      [-15.6, -29.8, 2.0, 0.24, 0.25, 0, 0],    // Pitatus
+      [4.0, -43.0, 2.4, 0.26, 0.25, 0, 0],      // Clavius area
+      [-4.0, -58.4, 3.6, 0.28, 0.28, 0, 0],     // Clavius
+      [21.5, -43.1, 2.2, 0.24, 0.25, 0, 0],     // Maurolycus
+      [32.0, -27.0, 1.8, 0.22, 0.22, 0, 0],
+      [-30.0, 40.0, 2.0, 0.24, 0.25, 0, 0],
+      [-9.0, -21.0, 1.6, 0.22, 0.22, 0, 0],     // Walter
+      [60.0, -32.0, 2.0, 0.24, 0.25, 0, 0],     // Petavius
+      [69.0, -5.0, 2.0, 0.22, 0.25, 0, 0],
+      [-43.0, -8.0, 1.8, 0.22, 0.22, 0, 0],     // Gassendi
+      [-39.5, -29.5, 1.6, 0.22, 0.22, 0, 0],
+      [15.0, 40.0, 1.6, 0.22, 0.22, 0, 0],
+      [-28.0, -3.0, 1.5, 0.2, 0.2, 0, 0],
+      [8.0, -30.0, 1.7, 0.22, 0.22, 0, 0],
+      [-52.0, -30.0, 1.8, 0.22, 0.22, 0, 0],
+      [25.0, -20.0, 1.6, 0.22, 0.22, 0, 0],
+      [-15.0, 45.0, 1.6, 0.22, 0.22, 0, 0],
+      [-70.0, -20.0, 2.0, 0.22, 0.22, 0, 0],
+      [5.0, 20.0, 1.3, 0.2, 0.2, 0, 0],
+      [-25.0, -50.0, 2.0, 0.22, 0.22, 0, 0],
+      [12.0, -60.0, 2.2, 0.22, 0.22, 0, 0],
+      [40.0, -50.0, 2.0, 0.22, 0.22, 0, 0],
+      [-45.0, -55.0, 2.0, 0.22, 0.22, 0, 0],
+      [55.0, 30.0, 1.4, 0.2, 0.2, 0, 0],
+    ];
+    const LX = -0.62, LY = 0.62; // texture light from upper left (albedo relief only)
+    const R0 = size / 2;
+    for (let py = 0; py < size; py++) {
+      for (let px = 0; px < size; px++) {
+        const x = (px + 0.5 - R0) / R0;
+        const y = -(py + 0.5 - R0) / R0; // north up
+        const rr = x * x + y * y;
+        const idx = (py * size + px) * 4;
+        if (rr > 1.02) { data[idx + 3] = 0; continue; }
+        const z = Math.sqrt(Math.max(0, 1 - rr));
+        const lat = Math.asin(clamp(y, -1, 1)) * DEG;
+        const lon = Math.atan2(x, z) * DEG;
+        const cosLat = Math.cos(lat * RAD);
+
+        // Maria: warped union of lobes, fairly crisp shorelines
+        let mare = 0;
+        const warpA = (fbm(lon * 0.09 + 11, lat * 0.09 + 5, 4) - 0.5);
+        const warpB = (fbm(lon * 0.21 + 31, lat * 0.21 + 17, 3) - 0.5);
+        for (const m of maria) {
+          for (const L of m.lobes) {
+            let dl = lon - L[0];
+            if (dl > 180) dl -= 360; if (dl < -180) dl += 360;
+            dl *= cosLat;
+            const db = lat - L[1];
+            if (Math.abs(dl) > L[2] * L[3] * 1.8 + 4 || Math.abs(db) > L[2] * L[3] * 1.8 + 4) continue;
+            const ca = Math.cos(L[4]), sa = Math.sin(L[4]);
+            const u = (dl * ca + db * sa) / L[3];
+            const v = (-dl * sa + db * ca);
+            const d = Math.sqrt(u * u + v * v) / L[2];
+            const dw = d + warpA * 0.34 + warpB * 0.16;
+            const cov = 1 - smootherstep(0.86, 1.08, dw);
+            if (cov > 0) mare = Math.max(mare, m.dark * cov);
+          }
+        }
+        const mareN = clamp(mare / 0.5, 0, 1);
+
+        // Albedo base: highlands bright, maria dark basalt
+        const nFine = fbm(lon * 0.9 + 40, lat * 0.9 + 40, 5);
+        const nMid = fbm(lon * 0.22 + 7, lat * 0.22 + 3, 4);
+        const nCoarse = fbm(lon * 0.06 + 3, lat * 0.06 + 9, 3);
+        let highland = 0.80 + (nCoarse - 0.5) * 0.10 + (nMid - 0.5) * 0.14 + (nFine - 0.5) * 0.12;
+        // southern highlands slightly brighter and rougher
+        highland += clamp((-lat - 20) / 60, 0, 1) * 0.04;
+        const basalt = 0.40 + (nMid - 0.5) * 0.06 + (nFine - 0.5) * 0.05;
+        let albedo = lerp(highland, basalt, mareN);
+
+        // Highland crater field (suppressed inside maria) + small mare craterlets
+        const cell = 1.7;
+        const gx = Math.floor(lon / cell), gy = Math.floor(lat / cell);
+        for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+          const cxg = gx + ox, cyg = gy + oy;
+          const h1 = hash(cxg * 1.7 + 3, cyg * 2.3 + 9), h2 = hash(cxg * 3.1 + 5, cyg * 1.3 + 1), h3 = hash(cxg * 0.7 + 8, cyg * 4.1 + 2);
+          const dens = 0.30 + 0.55 * (1 - mareN);
+          if (h3 > dens) continue;
+          const clon = (cxg + h1) * cell, clat = (cyg + h2) * cell;
+          const crad = 0.16 + Math.pow(h3, 2.2) * 0.62;
+          const dx = (lon - clon) * cosLat, dy = lat - clat;
+          const d = Math.sqrt(dx * dx + dy * dy) / crad;
+          if (d < 1.7) {
+            const nx = dx / Math.max(d * crad, 1e-3) * crad, ny = dy / Math.max(d * crad, 1e-3) * crad;
+            const lightDir = clamp((dx * LX + dy * LY) / Math.max(Math.sqrt(dx * dx + dy * dy), 1e-3), -1, 1);
+            if (d < 0.8) albedo *= 1 - 0.20 * (1 - d / 0.8) * (0.55 - 0.45 * lightDir);
+            else {
+              const rim = 1 - Math.abs(d - 1.0) / 0.7;
+              if (rim > 0) albedo *= 1 + 0.16 * rim * lightDir + 0.04 * rim;
+            }
+          }
+        }
+        // micro grain
+        albedo *= 1 + (hash(px * 0.37 + 1.3, py * 0.53 + 2.1) - 0.5) * 0.05;
+
+        // Named craters: floor shadow, bright rim, central peak hint, rays
+        for (const cr of craters) {
+          let dl = lon - cr[0];
+          if (dl > 180) dl -= 360; if (dl < -180) dl += 360;
+          dl *= cosLat;
+          const db = lat - cr[1];
+          const dist = Math.sqrt(dl * dl + db * db);
+          const d = dist / cr[2];
+          if (d < 1.6) {
+            const lightDir = dist > 1e-4 ? clamp((dl * LX + db * LY) / dist, -1, 1) : 0;
+            if (cr[6] > 0 && d < 0.85) albedo *= 1 - 0.32 * cr[6];
+            if (d < 0.78) {
+              albedo *= 1 - cr[3] * (1 - d / 0.78) * (0.5 - 0.5 * lightDir);
+              if (d < 0.16) albedo *= 1.12; // central peak
+            } else {
+              const rim = 1 - Math.abs(d - 1.0) / 0.6;
+              if (rim > 0) albedo *= 1 + cr[4] * 0.55 * rim * (0.55 + 0.45 * lightDir);
+            }
+            // ejecta blanket just outside
+            if (d > 1.05 && d < 1.6) albedo += 0.05 * cr[4] * (1 - (d - 1.05) / 0.55);
+          }
+          if (cr[5] > 0 && dist > cr[2] * 1.15) {
+            const ang = Math.atan2(db, dl);
+            const rays = fbm(Math.cos(ang) * 4.5 + cr[0] * 0.3, Math.sin(ang) * 4.5 + cr[1] * 0.3, 3);
+            const streak = Math.pow(clamp((rays - 0.40) / 0.35, 0, 1), 1.3);
+            const reach = cr[5] > 0.9 ? 48 : 26;
+            const fall = Math.exp(-dist / reach) * (1 - smootherstep(reach * 1.2, reach * 2.2, dist));
+            albedo += cr[5] * 0.20 * streak * fall;
+            // bright halo close to Tycho
+            if (cr[5] > 0.9 && dist < cr[2] * 3.2) albedo += 0.10 * (1 - dist / (cr[2] * 3.2));
+          }
+        }
+
+        // Subtle spherical limb shading (full-moon photometry is fairly flat)
+        const limb = 0.80 + 0.20 * Math.pow(z, 0.45);
+        const v = clamp(albedo * limb, 0, 1.2);
+        const base = 236 * v;
+        data[idx] = Math.min(255, base * 1.0);
+        data[idx + 1] = Math.min(255, base * 0.982);
+        data[idx + 2] = Math.min(255, base * 0.945);
+        const edge = clamp((1.004 - Math.sqrt(rr)) * R0, 0, 1);
+        data[idx + 3] = Math.round(255 * edge);
+      }
+    }
+    g.putImageData(img, 0, 0);
+    return c;
+  }
+
+  // Composite the lunar photo with physically curved phase shading into a cached offscreen canvas.
+  let moonPhaseCache = { key: "", canvas: null };
+  function renderMoonPhase(tex, k, size) {
+    size = Math.min(512, Math.max(64, size | 0));
+    const key = (tex ? (tex === moonPhoto ? "photo" : "proc") : "none") + ":" + size + ":" + k.toFixed(4);
+    if (moonPhaseCache.key === key && moonPhaseCache.canvas) return moonPhaseCache.canvas;
+    const c = moonPhaseCache.canvas && moonPhaseCache.canvas.width === size ? moonPhaseCache.canvas : document.createElement("canvas");
+    c.width = size; c.height = size;
+    const g = c.getContext("2d");
+    g.clearRect(0, 0, size, size);
+    if (tex) {
+      g.imageSmoothingEnabled = true;
+      g.imageSmoothingQuality = "high";
+      g.drawImage(tex, 0, 0, size, size);
+    } else {
+      g.fillStyle = "#9a9ca3";
+      g.beginPath(); g.arc(size / 2, size / 2, size / 2 - 1, 0, Math.PI * 2); g.fill();
+    }
+    const img = g.getImageData(0, 0, size, size);
+    const d = img.data;
+    const cosI = 2 * k - 1;                       // cos of Sun-Moon-observer phase angle
+    const sinI = Math.sqrt(Math.max(0, 1 - cosI * cosI));
+    const R0 = size / 2;
+    const soft = 0.045;                           // penumbra width in cosine units
+    // Earthshine is strongest on a thin crescent (Earth nearly "full" as seen from the Moon).
+    const earth = 0.075 + 0.075 * (1 - k);
+    for (let py = 0; py < size; py++) {
+      for (let px = 0; px < size; px++) {
+        const idx = (py * size + px) * 4;
+        if (d[idx + 3] === 0) continue;
+        const x = (px + 0.5 - R0) / (R0 - 0.5);
+        const y = (py + 0.5 - R0) / (R0 - 0.5);
+        const rr = x * x + y * y;
+        const z = Math.sqrt(Math.max(0, 1 - Math.min(1, rr)));
+        const mu = x * sinI + z * cosI;            // cosine of solar incidence on the sphere
+        const lit = smootherstep(-soft, soft, mu);
+        // Slight limb darkening toward the edge for a spherical look, plus gentle shading near the terminator.
+        const limb = 0.86 + 0.14 * Math.pow(z, 0.6);
+        const term = 0.72 + 0.28 * smootherstep(0, 0.35, mu);
+        const shade = lerp(earth, limb * term, lit);
+        d[idx] = d[idx] * shade * lerp(0.80, 1, lit);
+        d[idx + 1] = d[idx + 1] * shade * lerp(0.86, 1, lit);
+        d[idx + 2] = Math.min(255, d[idx + 2] * shade * lerp(1.02, 1, lit));
+      }
+    }
+    g.putImageData(img, 0, 0);
+    moonPhaseCache = { key, canvas: c };
+    return c;
   }
 
   /* ---------------- 12 Known Northern Hemisphere Constellations (J2000) ----------------
@@ -372,6 +716,7 @@
     mount(host) {
       this.loc = defaultLocation();
       this.stoneCanvas = createStonePattern();
+      loadMoonPhoto();
       this.stonePat = null;
       this.gpsMsg = "";
       this.gpsTimer = 0;
@@ -657,6 +1002,7 @@
       if (!this.ctx || !this.w) return;
       const astro = computeAstronomy(t.date, this.loc.lat, this.loc.lon);
       this.lastAstro = astro;
+      this.lastMoon = computeMoon(t.date, this.loc.lat, this.loc.lon, astro);
       const fx = twilightFactors(astro.altDeg);
       const alt = astro.altDeg;
 
@@ -724,10 +1070,20 @@
 
       // 4. Daytime Sleek 3D Cylindrical Brass Pole + Real 3D Shadow
       // The brass pole stays in place day and night; only its shadow follows daylight.
-      this.drawPoleAndShadow(ctx, cam, astro, sunX, sunY, sunZ, dayFactor, goldenFactor, 1);
+      // Unified 12-month rings & markings (same geometry day and night)
+      this.drawUnifiedMonthRings(ctx, cam, t, astro, fx, currentMonth);
+
+      // 4. Daytime Sleek 3D Cylindrical Brass Pole + Real 3D Shadow
+      // The brass pole stays in place day and night; only its shadow follows daylight.
+      this.drawPoleAndShadow(ctx, cam, astro, sunX, sunY, sunZ, dayFactor, goldenFactor, 1, fx);
+
+      this.drawUnifiedMonthLabels(ctx, cam, fx, currentMonth);
 
       // Small sun disc opposite the pole's shadow, on the outer rim track.
-      this.drawSunMarker(ctx, cam, astro, goldenFactor);
+      this.drawSunMarker(ctx, cam, astro, goldenFactor, fx);
+
+      // Moon phase emblem on the outer rim at the Moon's true azimuth.
+      if (this.lastMoon) this.drawMoonMarker(ctx, cam, this.lastMoon, fx);
 
       ctx.restore();
     },
@@ -786,65 +1142,7 @@
       ctx.beginPath(); ctx.arc(cx, cy, R * 0.945, 0, Math.PI * 2); ctx.stroke();
       ctx.beginPath(); ctx.arc(cx, cy, R * 0.77, 0, Math.PI * 2); ctx.stroke();
 
-      // 12-Month Concentric Rings (Daytime: r from 0.19 to 0.74, Ring 1 = Jan .. Ring 12 = Dec, current month highlighted!)
-      if (skyNight < 0.985) {
-        const ringAlpha = 1 - skyNight;
-        const rInner = 0.19, rOuter = 0.73;
-        const stepR = (rOuter - rInner) / 12;
-        for (let m = 1; m <= 12; m++) {
-          const rm0 = rInner + (m - 1) * stepR;
-          const rm1 = rInner + m * stepR;
-          const rMid = (rm0 + rm1) * 0.5;
-          const isCur = m === currentMonth;
-
-          if (isCur) {
-            // Highlight current month's concentric band in warm inlaid gold/amber
-            ctx.beginPath();
-            ctx.arc(cx, cy, R * rMid, 0, Math.PI * 2);
-            ctx.strokeStyle = "rgba(218, 158, 42, " + (0.34 * ringAlpha) + ")";
-            ctx.lineWidth = R * stepR * 0.92;
-            ctx.stroke();
-
-            ctx.beginPath();
-            ctx.arc(cx, cy, R * rm0, 0, Math.PI * 2);
-            ctx.strokeStyle = "rgba(182, 118, 22, " + (0.85 * ringAlpha) + ")";
-            ctx.lineWidth = 1.4;
-            ctx.stroke();
-
-            ctx.beginPath();
-            ctx.arc(cx, cy, R * rm1, 0, Math.PI * 2);
-            ctx.strokeStyle = "rgba(182, 118, 22, " + (0.85 * ringAlpha) + ")";
-            ctx.lineWidth = 1.4;
-            ctx.stroke();
-          } else {
-            ctx.beginPath();
-            ctx.arc(cx, cy, R * rm1, 0, Math.PI * 2);
-            ctx.strokeStyle = "rgba(116, 94, 58, " + (0.28 * ringAlpha) + ")";
-            ctx.lineWidth = 0.75;
-            ctx.stroke();
-          }
-
-          // Decimal month number (1..12) along South meridian (fades out completely at night)
-          if (numFade > 0.02) {
-            const fs = Math.max(7, Math.round(R * 0.036));
-            ctx.font = (isCur ? "800 " : "600 ") + fs + "px Inter, system-ui, sans-serif";
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
-            const ly = cy + R * rMid;
-            if (isCur) {
-              // Crisp gold badge behind current month numeral
-              ctx.fillStyle = "rgba(186, 122, 18, " + (0.95 * numFade) + ")";
-              ctx.beginPath();
-              ctx.arc(cx, ly, fs * 0.78, 0, Math.PI * 2);
-              ctx.fill();
-              ctx.fillStyle = "rgba(255, 250, 236, " + numFade + ")";
-            } else {
-              ctx.fillStyle = "rgba(86, 68, 40, " + (0.72 * numFade) + ")";
-            }
-            ctx.fillText(String(m), cx, ly + 0.4);
-          }
-        }
-      }
+      // 12-Month concentric rings are drawn once, in one unified geometry, by drawUnifiedMonthRings().
 
       // Latitude-calibrated Solar Hour Lines & Decimal 1..12 Markings on Chapter Ring
       const hemi = this.loc.lat >= 0 ? 1 : -1;
@@ -907,7 +1205,9 @@
         ctx.beginPath();
         ctx.arc(cx, cy, R * 0.862, 0, Math.PI * 2);
         ctx.arc(cx, cy, R * 0.776, 0, Math.PI * 2, true);
-        ctx.fillStyle = "rgba(" + Math.round(lerp(30, 12, lume)) + ", " + Math.round(lerp(28, 15, lume)) + ", " + Math.round(lerp(34, 20, lume)) + ", 0.92)";
+        // Ring band itself crossfades with the plate: dark slate by day, deeper at night (geometry fixed).
+        const band = mix3([30, 28, 34], [12, 15, 20], fx.sky);
+        ctx.fillStyle = rgba(band, 0.92);
         ctx.fill("evenodd");
         ctx.beginPath();
         ctx.arc(cx, cy, R * 0.862, 0, Math.PI * 2);
@@ -923,9 +1223,10 @@
         const mid = localClockMidnight(t.date);
         const angMid = pointerAng(computeAstronomy(mid, this.loc.lat, this.loc.lon).lstDeg);
         // Day: dimmed matte muted ink (~38% contrast, zero glow). Night: Super-LumiNova phosphor glow.
-        const tickMajor = mix3([112, 106, 92], [200, 255, 224], lume);
-        const tickMinor = mix3([92, 88, 80], [168, 255, 202], lume);
-        const numC = mix3([124, 118, 102], [206, 255, 228], lume);
+        // Day engraving colour adapts to the ring: muted on the daytime slate, faint on the night slate.
+        const tickMajor = mix3([150, 146, 136], [200, 255, 224], lume);
+        const tickMinor = mix3([132, 128, 120], [168, 255, 202], lume);
+        const numC = mix3([160, 156, 146], [206, 255, 228], lume);
         const glowPx = lume * Math.max(5, R * 0.034);
         ctx.save();
         for (let h = 0; h < 24; h++) {
@@ -935,7 +1236,7 @@
           const major = h % 3 === 0;
           ctx.shadowBlur = glowPx * 0.8;
           ctx.shadowColor = rgba([168, 255, 202], 1.0 * lume);
-          ctx.strokeStyle = major ? rgba(tickMajor, lerp(0.62, 0.98, lume)) : rgba(tickMinor, lerp(0.5, 0.85, lume));
+          ctx.strokeStyle = major ? rgba(tickMajor, lerp(0.16, 0.98, lume)) : rgba(tickMinor, lerp(0.11, 0.85, lume));
           ctx.lineWidth = major ? 1.5 : 0.9;
           ctx.beginPath();
           ctx.moveTo(pTick0.x, pTick0.y);
@@ -944,11 +1245,11 @@
 
           const pNum = starPoint(cx, cy, R * 0.812, angH);
           const fs = Math.max(8, Math.round(R * 0.048));
-          ctx.font = (lume > 0.5 ? "700 " : "600 ") + fs + "px Inter, system-ui, sans-serif";
+          ctx.font = "600 " + fs + "px Inter, system-ui, sans-serif"; // same weight day and night
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           ctx.shadowBlur = glowPx;
-          ctx.fillStyle = rgba(numC, lerp(0.7, 1, lume));
+          ctx.fillStyle = rgba(numC, lerp(0.17, 1, lume));
           const label = h % 12 === 0 ? 12 : h % 12;
           ctx.fillText(String(label), pNum.x, pNum.y);
           if (lume > 0.35) ctx.fillText(String(label), pNum.x, pNum.y); // second pass deepens the lume core
@@ -971,7 +1272,15 @@
       }
     },
 
-    drawPoleAndShadow(ctx, cam, astro, sunX, sunY, sunZ, dayFactor, goldenFactor, poleLift) {
+    drawPoleAndShadow(ctx, cam, astro, sunX, sunY, sunZ, dayFactor, goldenFactor, poleLift, fx) {
+      // Night: shadowed dark antique bronze under faint moonlight (follows the day-dial darkening curve).
+      const poleDark = fx ? fx.dayDark : 0;
+      const shade = (hex) => {
+        const n = parseInt(hex.slice(1), 16);
+        const c = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+        const night = [Math.round(c[0] * 0.34 + 10), Math.round(c[1] * 0.32 + 9), Math.round(c[2] * 0.30 + 8)];
+        return "rgb(" + mix3(c, night, poleDark).join(",") + ")";
+      };
       const { cx, cy, R } = cam;
       const hemi = this.loc.lat >= 0 ? 1 : -1;
       const styleAngle = clamp(Math.abs(this.loc.lat), 15, 70) * RAD;
@@ -981,7 +1290,7 @@
       const tipZ = poleLen * Math.sin(styleAngle);
 
       // 1. Real 3D Cylindrical Pole Shadow (Umbra + Soft Penumbra) projected onto flat dial plate
-      const shadowStrength = smootherstep(-1, 8, astro.altDeg) * poleLift;
+      const shadowStrength = (fx ? fx.shadow : smootherstep(-1, 8, astro.altDeg)) * poleLift;
       if (shadowStrength > 0.003 && sunZ > 0.0005) {
         const sTip = projectShadowPt([tipX, tipY, tipZ], sunX, sunY, sunZ);
         const p0 = cam.project(0, 0, 0);
@@ -1036,9 +1345,9 @@
         pBase.x + sunX * collarR * 0.4, pBase.y - sunY * collarR * 0.4, collarR * 0.1,
         pBase.x, pBase.y, collarR
       );
-      cGrad.addColorStop(0, "#f0d38c");
-      cGrad.addColorStop(0.55, "#a98240");
-      cGrad.addColorStop(1, "#553e1b");
+      cGrad.addColorStop(0, shade("#f0d38c"));
+      cGrad.addColorStop(0.55, shade("#a98240"));
+      cGrad.addColorStop(1, shade("#553e1b"));
       ctx.fillStyle = cGrad;
       ctx.beginPath();
       ctx.arc(pBase.x, pBase.y, collarR, 0, Math.PI * 2);
@@ -1061,7 +1370,7 @@
       const g1x = pBase.x + nx * rBase, g1y = pBase.y + ny * rBase;
       const poleGrad = ctx.createLinearGradient(g0x, g0y, g1x, g1y);
       const hiStop = clamp(0.5 + sunSide * 0.38, 0.18, 0.82);
-      const dLit = lerp(0.52, 1.0, dayFactor);
+      const dLit = lerp(1.0, 0.36, poleDark);
       poleGrad.addColorStop(0, "rgb(" + Math.round(78 * dLit) + "," + Math.round(58 * dLit) + "," + Math.round(28 * dLit) + ")");
       poleGrad.addColorStop(hiStop, "rgb(" + Math.min(255, Math.round((248 + goldenFactor * 10) * dLit)) + "," + Math.round(220 * dLit) + "," + Math.round(146 * dLit) + ")");
       poleGrad.addColorStop(1, "rgb(" + Math.round(92 * dLit) + "," + Math.round(68 * dLit) + "," + Math.round(34 * dLit) + ")");
@@ -1084,9 +1393,9 @@
         pTip.x + sunX * finR * 0.4, pTip.y - sunY * finR * 0.4, finR * 0.1,
         pTip.x, pTip.y, finR
       );
-      fGrad.addColorStop(0, "#fff5d2");
-      fGrad.addColorStop(0.5, "#d8ac5c");
-      fGrad.addColorStop(1, "#6b4f22");
+      fGrad.addColorStop(0, shade("#fff5d2"));
+      fGrad.addColorStop(0.5, shade("#d8ac5c"));
+      fGrad.addColorStop(1, shade("#6b4f22"));
       ctx.fillStyle = fGrad;
       ctx.beginPath();
       ctx.arc(pTip.x, pTip.y, finR, 0, Math.PI * 2);
@@ -1094,9 +1403,9 @@
     },
 
 
-    drawSunMarker(ctx, cam, astro, goldenFactor) {
+    drawSunMarker(ctx, cam, astro, goldenFactor, fx) {
       const { cx, cy, R } = cam;
-      const vis = smootherstep(-1.5, 4, astro.altDeg);
+      const vis = fx ? fx.sun : smootherstep(-1.5, 4, astro.altDeg);
       if (vis <= 0.01) return;
       // Horizontal sun direction: azimuth from north, clockwise. Opposite the shadow.
       const dx = Math.sin(astro.az);
@@ -1147,6 +1456,217 @@
       ctx.restore();
     },
 
+
+    // ONE unified set of 12 concentric month rings, labels, midnight markers and current-month
+    // hour ticks, drawn identically (same geometry) by day and by night. Only colour, alpha and
+    // glow interpolate smoothly with the twilight factors.
+    drawUnifiedMonthRings(ctx, cam, t, astro, fx, currentMonth) {
+      const { cx, cy, R } = cam;
+      const apertureR = 0.77;
+      const sky = fx.sky;
+      const lume = fx.lume;
+      const rInner = 0.15, rOuter = apertureR * 0.95;
+      const stepR = (rOuter - rInner) / 12;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, R * apertureR, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.shadowBlur = 0;
+
+      // Engraved ring colour: warm brown ink on sunlit stone -> faint cool grey on the night sky
+      const engrave = mix3([104, 84, 52], [180, 188, 204], sky);
+      const engraveA = lerp(0.46, 0.13, sky);
+      // Luminous coating: faint matte engraving in daylight -> pale mint Super-LumiNova at night
+      const coat = mix3(mix3([120, 96, 52], [150, 150, 140], sky * (1 - lume)), [184, 255, 214], lume);
+      const coatA = lerp(0.20, 0.92, lume);
+      const glowPx = lume * Math.max(3, R * 0.016);
+
+      for (let m = 1; m <= 12; m++) {
+        const rm0 = rInner + (m - 1) * stepR;
+        const rm1 = rInner + m * stepR;
+        const rMid = (rm0 + rm1) * 0.5;
+        const isCur = m === currentMonth;
+        if (isCur) {
+          // Soft luminous coating band across the current-month ring
+          ctx.beginPath();
+          ctx.arc(cx, cy, R * rMid, 0, Math.PI * 2);
+          ctx.shadowBlur = 0;
+          ctx.strokeStyle = rgba(coat, lerp(0.07, 0.16, lume));
+          ctx.lineWidth = R * stepR * 0.92;
+          ctx.stroke();
+          for (const rr of [rm0, rm1]) {
+            ctx.beginPath();
+            ctx.arc(cx, cy, R * rr, 0, Math.PI * 2);
+            ctx.shadowBlur = glowPx;
+            ctx.shadowColor = rgba([168, 255, 202], 0.85 * lume);
+            ctx.strokeStyle = rgba(coat, coatA);
+            ctx.lineWidth = 1.1;
+            ctx.stroke();
+          }
+          ctx.shadowBlur = 0;
+        } else {
+          ctx.beginPath();
+          ctx.arc(cx, cy, R * rm1, 0, Math.PI * 2);
+          ctx.strokeStyle = rgba(engrave, engraveA);
+          ctx.lineWidth = 0.75;
+          ctx.stroke();
+        }
+      }
+      // Outermost boundary ring (month 12 outer edge is rOuter; month 1 inner edge)
+      ctx.beginPath();
+      ctx.arc(cx, cy, R * rInner, 0, Math.PI * 2);
+      ctx.strokeStyle = rgba(engrave, engraveA);
+      ctx.lineWidth = 0.75;
+      ctx.stroke();
+
+      // Seasonal midnight markers on each month ring
+      const year = t.date.getFullYear();
+      for (let m = 1; m <= 12; m++) {
+        const rm0 = rInner + (m - 1) * stepR;
+        const rm1 = rInner + m * stepR;
+        const sampleDay = m === currentMonth ? t.date : new Date(year, m - 1, 15, 12, 0, 0, 0);
+        const sample = localClockMidnight(sampleDay);
+        const angM = pointerAng(computeAstronomy(sample, this.loc.lat, this.loc.lon).lstDeg);
+        const p0 = starPoint(cx, cy, R * rm0, angM);
+        const p1 = starPoint(cx, cy, R * rm1, angM);
+        const isCur = m === currentMonth;
+        if (isCur) {
+          ctx.shadowBlur = glowPx;
+          ctx.shadowColor = rgba([168, 255, 202], 0.85 * lume);
+          ctx.strokeStyle = rgba(coat, lerp(0.32, 1, lume));
+          ctx.lineWidth = 2.0;
+        } else {
+          ctx.shadowBlur = 0;
+          ctx.strokeStyle = rgba(mix3([120, 96, 56], [206, 176, 112], sky), lerp(0.42, 0.55, sky));
+          ctx.lineWidth = 1.2;
+        }
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        ctx.lineTo(p1.x, p1.y);
+        ctx.stroke();
+      }
+      ctx.shadowBlur = 0;
+
+      // Hour ticks on the current-month ring, aligned with the nocturnal hour numerals
+      const angMid = pointerAng(computeAstronomy(localClockMidnight(t.date), this.loc.lat, this.loc.lon).lstDeg);
+      const cur0 = rInner + (currentMonth - 1) * stepR;
+      const cur1 = rInner + currentMonth * stepR;
+      for (let h = 0; h < 24; h++) {
+        const angH = angMid - h * SIDEREAL_DEG_PER_HOUR * RAD;
+        const p0 = starPoint(cx, cy, R * (cur0 + stepR * 0.12), angH);
+        const p1 = starPoint(cx, cy, R * (cur1 - stepR * 0.12), angH);
+        const major = h % 3 === 0;
+        ctx.shadowBlur = glowPx * 0.8;
+        ctx.shadowColor = rgba([168, 255, 202], 0.8 * lume);
+        ctx.strokeStyle = rgba(coat, (major ? lerp(0.30, 1.0, lume) : lerp(0.18, 0.6, lume)));
+        ctx.lineWidth = major ? 1.6 : 1.0;
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        ctx.lineTo(p1.x, p1.y);
+        ctx.stroke();
+      }
+      ctx.shadowBlur = 0;
+      ctx.restore();
+    },
+
+    // Month numerals 1-12 along the bottom meridian, drawn after the pole so the collar never hides them.
+    drawUnifiedMonthLabels(ctx, cam, fx, currentMonth) {
+      const { cx, cy, R } = cam;
+      const apertureR = 0.77;
+      const sky = fx.sky;
+      const lume = fx.lume;
+      const rInner = 0.15, rOuter = apertureR * 0.95;
+      const stepR = (rOuter - rInner) / 12;
+      ctx.save();
+      ctx.shadowBlur = 0;
+      for (let m = 1; m <= 12; m++) {
+        const rMid = rInner + (m - 0.5) * stepR;
+        const isCur = m === currentMonth;
+        const fs = Math.max(7, Math.round(R * stepR * 0.78));
+        const ly = cy + R * rMid;
+        ctx.font = (isCur ? "800 " : "600 ") + fs + "px Inter, system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        const tw = Math.max(fs * 1.15, ctx.measureText(String(m)).width + fs * 0.7);
+        const th = fs * 1.15;
+        if (isCur) {
+          // Current-month badge: gold by day, luminous mint-gold at night, same pill shape
+          const badge = mix3([186, 122, 18], [214, 164, 58], sky);
+          ctx.fillStyle = rgba(badge, lerp(0.92, 0.95, sky));
+          ctx.beginPath();
+          ctx.roundRect(cx - tw / 2, ly - th / 2, tw, th, th / 2);
+          ctx.fill();
+          ctx.fillStyle = rgba(mix3([255, 250, 236], [22, 16, 8], sky), 1);
+        } else {
+          const back = mix3([236, 228, 210], [6, 7, 10], sky);
+          ctx.fillStyle = rgba(back, lerp(0.55, 0.72, sky));
+          ctx.fillRect(cx - fs * 0.7, ly - fs * 0.55, fs * 1.4, fs * 1.1);
+          ctx.fillStyle = rgba(mix3([86, 68, 40], [196, 168, 112], sky), lerp(0.85, 0.8, sky));
+        }
+        ctx.fillText(String(m), cx, ly + 0.3);
+      }
+      ctx.restore();
+    },
+
+    // Clean high-resolution astronomical Moon emblem on the outer bezel rim at the Moon's true azimuth.
+    drawMoonMarker(ctx, cam, moon, fx) {
+      const { cx, cy, R } = cam;
+      const nightIn = fx.moon;
+      if (nightIn <= 0.01) return;
+      const above = smootherstep(-8, 2, moon.altDeg);
+      const vis = nightIn * lerp(0.42, 1, above);
+      if (vis <= 0.01) return;
+      loadMoonPhoto();
+      if (!moonPhoto && moonPhotoState === "error" && !this.moonTex) this.moonTex = createMoonTexture(1024);
+
+      const dx = Math.sin(moon.azDeg * RAD);
+      const dy = Math.cos(moon.azDeg * RAD);
+      const rr = R * 0.995;
+      const mx = cx + dx * rr;
+      const my = cy - dy * rr;
+      const discR = Math.max(7.2, R * 0.050);
+
+      ctx.save();
+      ctx.globalAlpha = vis;
+      ctx.shadowBlur = 0;
+      // Soft moonlit halo
+      const halo = ctx.createRadialGradient(mx, my, discR * 0.8, mx, my, discR * 2.1);
+      halo.addColorStop(0, "rgba(200, 214, 240, " + (0.26 * (0.3 + 0.7 * moon.illum)) + ")");
+      halo.addColorStop(1, "rgba(200, 214, 240, 0)");
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(mx, my, discR * 2.1, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.translate(mx, my);
+      // Orient so celestial north points up, corrected by the parallactic angle toward the zenith.
+      // Bright-limb angle from zenith: chi - q. Screen: rotate so bright limb points along +x.
+      // Direction from the Moon toward the Sun on the sky, in horizon coordinates (zenith up,
+      // increasing azimuth to the right when facing the Moon). The bright limb faces the Sun.
+      const dAz = (moon.sunAzDeg - moon.azDeg) * RAD;
+      const am = moon.altDeg * RAD, asun = moon.sunAltDeg * RAD;
+      const bx = Math.cos(am) * Math.sin(asun) - Math.sin(am) * Math.cos(asun) * Math.cos(dAz);
+      const by = Math.sin(dAz) * Math.cos(asun);
+      const bearing = Math.atan2(by, bx); // from zenith toward the right
+      ctx.rotate(Math.atan2(-Math.cos(bearing), Math.sin(bearing)));
+
+      const tex = moonPhoto || this.moonTex;
+      // Lit portion: bright limb is the +x semicircle (after rotation). Per-pixel spherical lighting
+      // gives the true curved terminator (ellipse in projection), with a soft penumbra, gentle
+      // spherical limb shading and faint bluish earthshine on the night side.
+      const k = clamp(moon.illum, 0, 1);
+      const phaseCanvas = renderMoonPhase(tex, k, Math.max(64, Math.ceil(discR * 2 * (this.dpr || 1) * 1.5)));
+      ctx.drawImage(phaseCanvas, -discR, -discR, discR * 2, discR * 2);
+
+      ctx.beginPath();
+      ctx.arc(0, 0, discR, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(210, 216, 230, 0.45)";
+      ctx.lineWidth = 0.7;
+      ctx.stroke();
+      ctx.restore();
+    },
+
     drawNightMirrorAndIris(ctx, cam, t, astro, fx, currentMonth, sunX, sunY) {
       const { cx, cy, R } = cam;
       const apertureR = 0.77;
@@ -1188,46 +1708,6 @@
       const dialVis = Math.max(umaVis, ringVis * 0.8);
       ctx.shadowBlur = 0;
       if (skyNight > 0.01 || starVis > 0.01) {
-        const rInner = 0.15, rOuter = apertureR * 0.95;
-        const stepR = (rOuter - rInner) / 12;
-        for (let m = 1; m <= 12; m++) {
-          const rm0 = rInner + (m - 1) * stepR;
-          const rm1 = rInner + m * stepR;
-          const rMid = (rm0 + rm1) * 0.5;
-          const isCur = m === currentMonth;
-
-          if (isCur) {
-            ctx.beginPath();
-            ctx.arc(cx, cy, R * rMid, 0, Math.PI * 2);
-            ctx.strokeStyle = rgba(mix3([214, 168, 72], [150, 240, 190], lume * 0.7), 0.16 * ringVis);
-            ctx.lineWidth = R * stepR * 0.92;
-            ctx.stroke();
-
-            ctx.beginPath();
-            ctx.arc(cx, cy, R * rm0, 0, Math.PI * 2);
-            ctx.shadowBlur = lume * Math.max(2, R * 0.012);
-            ctx.shadowColor = rgba([168, 255, 202], 0.8 * lume);
-            ctx.strokeStyle = rgba(mix3([222, 178, 86], [176, 255, 210], lume), lerp(0.58, 0.85, lume) * ringVis);
-            ctx.lineWidth = 1.1;
-            ctx.stroke();
-
-            ctx.beginPath();
-            ctx.arc(cx, cy, R * rm1, 0, Math.PI * 2);
-            ctx.shadowBlur = lume * Math.max(2, R * 0.012);
-            ctx.shadowColor = rgba([168, 255, 202], 0.8 * lume);
-            ctx.strokeStyle = rgba(mix3([222, 178, 86], [176, 255, 210], lume), lerp(0.58, 0.85, lume) * ringVis);
-            ctx.lineWidth = 1.1;
-            ctx.stroke();
-          } else {
-            ctx.beginPath();
-            ctx.arc(cx, cy, R * rm1, 0, Math.PI * 2);
-            ctx.shadowBlur = 0;
-            ctx.strokeStyle = "rgba(180, 188, 204, " + (0.11 * ringVis) + ")";
-            ctx.lineWidth = 0.7;
-            ctx.stroke();
-          }
-        }
-
         // 3. One rigid sidereal sky: all 12 constellations share the same J2000 polar projection.
         const lstDeg = astro.lstDeg;
         const maxStarR = R * apertureR * 0.93;
@@ -1261,44 +1741,6 @@
             ctx.arc(p.x, p.y, dotR, 0, Math.PI * 2);
             ctx.fill();
           }
-        }
-
-        // Seasonal midnight markers on each month ring, shifted by the true sidereal position
-        // of Dubhe at local midnight for that month.
-        const year = t.date.getFullYear();
-        for (let m = 1; m <= 12; m++) {
-          const rm0 = rInner + (m - 1) * stepR;
-          const rm1 = rInner + m * stepR;
-          const sampleDay = m === currentMonth ? t.date : new Date(year, m - 1, 15, 12, 0, 0, 0);
-          const sample = localClockMidnight(sampleDay);
-          const angM = pointerAng(computeAstronomy(sample, this.loc.lat, this.loc.lon).lstDeg);
-          const p0 = starPoint(cx, cy, R * rm0, angM);
-          const p1 = starPoint(cx, cy, R * rm1, angM);
-          const isCur = m === currentMonth;
-          ctx.strokeStyle = isCur
-            ? rgba(mix3([236, 196, 96], [190, 255, 216], lume), lerp(0.95, 1, lume) * ringVis)
-            : ("rgba(206, 176, 112, " + (0.55 * ringVis) + ")");
-          ctx.lineWidth = isCur ? 2.0 : 1.2;
-          ctx.beginPath();
-          ctx.moveTo(p0.x, p0.y);
-          ctx.lineTo(p1.x, p1.y);
-          ctx.stroke();
-        }
-
-        // Hour ticks on the highlighted current-month ring, aligned with the outer nocturnal numerals
-        const angMid = pointerAng(computeAstronomy(localClockMidnight(t.date), this.loc.lat, this.loc.lon).lstDeg);
-        const cur0 = rInner + (currentMonth - 1) * stepR;
-        const cur1 = rInner + currentMonth * stepR;
-        for (let h = 0; h < 24; h++) {
-          const angH = angMid - h * SIDEREAL_DEG_PER_HOUR * RAD;
-          const p0 = starPoint(cx, cy, R * (cur0 + stepR * 0.12), angH);
-          const p1 = starPoint(cx, cy, R * (cur1 - stepR * 0.12), angH);
-          ctx.strokeStyle = rgba(mix3([232, 190, 92], [184, 255, 214], lume), (h % 3 === 0 ? lerp(0.9, 1, lume) : 0.55) * ringVis);
-          ctx.lineWidth = h % 3 === 0 ? 1.6 : 1.0;
-          ctx.beginPath();
-          ctx.moveTo(p0.x, p0.y);
-          ctx.lineTo(p1.x, p1.y);
-          ctx.stroke();
         }
 
         // Hero: Ursa Major at true scale, brighter, with Big Dipper lines (crisp, no glow)
@@ -1367,36 +1809,6 @@
           ctx.beginPath();
           ctx.arc(p.x, p.y, dotR, 0, Math.PI * 2);
           ctx.fill();
-        }
-
-        // Night 12-month ring numbers (1–12) along the bottom meridian; current month highlighted
-        const monthNumA = ringVis;
-        if (monthNumA > 0.02) {
-          for (let m = 1; m <= 12; m++) {
-            const rm0 = rInner + (m - 1) * stepR;
-            const rm1 = rInner + m * stepR;
-            const rMid = (rm0 + rm1) * 0.5;
-            const isCur = m === currentMonth;
-            const fs = Math.max(7, Math.round(R * stepR * 0.78));
-            const ly = cy + R * rMid;
-            ctx.font = (isCur ? "800 " : "600 ") + fs + "px Inter, system-ui, sans-serif";
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
-            if (isCur) {
-              const tw = Math.max(fs * 1.15, ctx.measureText(String(m)).width + fs * 0.7);
-              const th = fs * 1.15;
-              ctx.fillStyle = "rgba(214, 164, 58, " + (0.95 * monthNumA) + ")";
-              ctx.beginPath();
-              ctx.roundRect(cx - tw / 2, ly - th / 2, tw, th, th / 2);
-              ctx.fill();
-              ctx.fillStyle = "rgba(22, 16, 8, " + monthNumA + ")";
-            } else {
-              ctx.fillStyle = "rgba(6, 7, 10, " + (0.72 * monthNumA) + ")";
-              ctx.fillRect(cx - fs * 0.7, ly - fs * 0.55, fs * 1.4, fs * 1.1);
-              ctx.fillStyle = "rgba(196, 168, 112, " + (0.78 * monthNumA) + ")";
-            }
-            ctx.fillText(String(m), cx, ly + 0.3);
-          }
         }
 
       }
