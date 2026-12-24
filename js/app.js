@@ -29,12 +29,37 @@
     anchor: 0,           // performance.now() at anchor
     playing: true,
     speed: 1,
+    yearLapse: false,
+    yearTod: null,       // locked local time-of-day {h,m,s,ms} while Year Lapse runs
     current: null,
   };
 
   /* ---------------- time engine ---------------- */
+  const YEAR_LAPSE_DAYS_PER_SEC = 20;
+  function lockTimeOfDay(ms, tod) {
+    const d = new Date(ms);
+    d.setHours(tod.h, tod.m, tod.s, tod.ms || 0);
+    return d.getTime();
+  }
+  function captureTod(ms) {
+    const d = new Date(ms);
+    return { h: d.getHours(), m: d.getMinutes(), s: d.getSeconds(), ms: d.getMilliseconds() };
+  }
+  function addCalendarDays(ms, days) {
+    const d = new Date(ms);
+    const whole = Math.trunc(days);
+    const frac = days - whole;
+    d.setDate(d.getDate() + whole);
+    return d.getTime() + frac * 86400000;
+  }
   function nowMs() {
     if (state.mode === "live") return Date.now();
+    if (state.yearLapse) {
+      const tod = state.yearTod || captureTod(state.testBase);
+      if (!state.playing) return lockTimeOfDay(state.testBase, tod);
+      const days = ((performance.now() - state.anchor) / 1000) * YEAR_LAPSE_DAYS_PER_SEC;
+      return lockTimeOfDay(addCalendarDays(state.testBase, days), tod);
+    }
     if (!state.playing) return state.testBase;
     return state.testBase + (performance.now() - state.anchor) * state.speed;
   }
@@ -46,7 +71,20 @@
     if (active) renderStep();
   }
   function nowMsSafe() { return state.mode === "live" ? Date.now() : nowMs(); }
-  function backToLive() { state.mode = "live"; state.playing = true; syncTesterUI(); }
+  function backToLive() {
+    state.mode = "live";
+    state.playing = true;
+    state.yearLapse = false;
+    state.yearTod = null;
+    syncTesterUI();
+  }
+  function speedLabel(speed) {
+    if (speed === 3600) return "1h/s";
+    if (speed === 14400) return "4h/s";
+    if (speed === 86400) return "1d/s";
+    if (speed === 604800) return "7d/s";
+    return speed + "x";
+  }
 
   const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
   const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -201,7 +239,34 @@
   function setTestHMS(h, m, s) {
     const d = new Date(nowMsSafe());
     d.setHours(h, m, s, 0);
+    if (state.yearLapse) state.yearTod = { h, m, s, ms: 0 };
     enterTest(d.getTime());
+  }
+  function setTestDate(ymd) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd || "");
+    if (!m) return;
+    const cur = new Date(nowMsSafe());
+    const next = new Date(cur.getTime());
+    next.setFullYear(+m[1], +m[2] - 1, +m[3]);
+    next.setHours(cur.getHours(), cur.getMinutes(), cur.getSeconds(), cur.getMilliseconds());
+    if (state.yearLapse) state.yearTod = captureTod(cur);
+    enterTest(next.getTime());
+  }
+  function setYearLapse(on) {
+    const ms = nowMsSafe();
+    if (on) {
+      if (state.mode !== "test") state.mode = "test";
+      state.yearLapse = true;
+      state.yearTod = captureTod(ms);
+      state.playing = true;
+      rebase(ms);
+    } else if (state.yearLapse) {
+      state.yearLapse = false;
+      rebase(ms);
+      state.yearTod = null;
+    }
+    syncTesterUI();
+    if (active) renderStep();
   }
   function nudge(sec) {
     const ms = nowMsSafe();
@@ -211,9 +276,16 @@
     const isTest = state.mode === "test";
     document.querySelectorAll("[data-mode]").forEach((b) => b.setAttribute("aria-checked", String((b.dataset.mode === "test") === isTest)));
     $("testBadge").hidden = !isTest;
-    $("testBadgeText").textContent = isTest ? (state.playing ? "TEST · " + state.speed + "x" : "TEST · PAUSED") : "TEST";
+    $("testBadgeText").textContent = isTest
+      ? (!state.playing ? "TEST · PAUSED" : state.yearLapse ? "TEST · YEAR" : "TEST · " + speedLabel(state.speed))
+      : "TEST";
+    const yb = $("yearLapseBtn");
+    if (yb) {
+      yb.textContent = state.yearLapse ? "Stop Year" : "Year Lapse";
+      yb.setAttribute("aria-pressed", String(!!state.yearLapse));
+    }
     $("playBtn").textContent = state.playing ? "❚❚ Pause" : "▶ Play";
-    document.querySelectorAll("#speedSeg button").forEach((b) => b.setAttribute("aria-checked", String(+b.dataset.speed === state.speed)));
+    document.querySelectorAll("#speedSeg button").forEach((b) => b.setAttribute("aria-checked", String(!state.yearLapse && +b.dataset.speed === state.speed)));
   }
   let lastInputSync = "";
   function syncTesterValues(t, ms) {
@@ -224,6 +296,11 @@
     const v = pad(t.h) + ":" + pad(t.m) + ":" + pad(t.s);
     $("testerNow").textContent = v + (state.mode === "test" ? "" : " live");
     if (document.activeElement !== $("timeInput") && v !== lastInputSync) { $("timeInput").value = v; lastInputSync = v; }
+    const dateEl = $("dateIn");
+    if (dateEl && document.activeElement !== dateEl) {
+      const dv = t.date.getFullYear() + "-" + pad(t.date.getMonth() + 1) + "-" + pad(t.date.getDate());
+      if (dateEl.value !== dv) dateEl.value = dv;
+    }
   }
   document.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => {
     if (b.dataset.mode === "live") backToLive(); else enterTest(nowMsSafe());
@@ -254,10 +331,14 @@
     const b = e.target.closest("[data-speed]"); if (!b) return;
     const ms = nowMsSafe();
     if (state.mode !== "test") state.mode = "test";
+    state.yearLapse = false;
+    state.yearTod = null;
     state.speed = +b.dataset.speed;
     rebase(ms);
     syncTesterUI();
   });
+  $("dateIn").addEventListener("change", () => setTestDate($("dateIn").value));
+  $("yearLapseBtn").addEventListener("click", () => setYearLapse(!state.yearLapse));
 
   /* ---------------- zen & fullscreen ---------------- */
   let zenTimer = 0;
@@ -324,7 +405,8 @@
   // expose for testing
   window.ClockStudio = {
     state, FACES, showFace, setFmt, enterTest, backToLive, setTestHMS, nowMs,
-    setSpeed(x) { const ms = nowMsSafe(); if (state.mode !== "test") state.mode = "test"; state.speed = x; rebase(ms); syncTesterUI(); },
+    setSpeed(x) { const ms = nowMsSafe(); if (state.mode !== "test") state.mode = "test"; state.yearLapse = false; state.yearTod = null; state.speed = x; rebase(ms); syncTesterUI(); },
+    setTestDate, setYearLapse,
     hms: () => hms(nowMs()),
   };
 

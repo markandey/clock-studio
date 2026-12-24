@@ -651,3 +651,16 @@ body[data-zen="1"] .sd-footer {
   cursor: crosshair;
   touch-action: none;
 }
+#speedSeg { flex-wrap: wrap; justify-content: flex-start; row-gap: 4px; max-width: 100%; }
+.tester-date-row { gap: 8px; }
+.date-label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
+#dateIn {
+  min-height: 30px; padding: 4px 8px; border-radius: 8px;
+  border: 1px solid rgba(255,255,255,.14); background: rgba(0,0,0,.28); color: inherit;
+  font-size: 13px; color-scheme: dark;
+}
+#yearLapseBtn[aria-pressed="true"] { background: #f2c66d; color: #1a1408; border-color: #f2c66d; }
+@media (max-width: 480px) {
+  #speedSeg button { min-width: 0; padding: 5px 7px; font-size: 12px; }
+  .tester-date-row { flex-wrap: wrap; }
+}

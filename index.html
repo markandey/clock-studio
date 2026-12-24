@@ -98,7 +98,16 @@
             <button role="radio" data-speed="30" aria-checked="false">30x</button>
             <button role="radio" data-speed="60" aria-checked="false">60x</button>
             <button role="radio" data-speed="600" aria-checked="false">600x</button>
+            <button role="radio" data-speed="3600" aria-checked="false" title="1 hour of clock time per second">1h/s</button>
+            <button role="radio" data-speed="14400" aria-checked="false" title="4 hours of clock time per second">4h/s</button>
+            <button role="radio" data-speed="86400" aria-checked="false" title="1 day per second">1d/s</button>
+            <button role="radio" data-speed="604800" aria-checked="false" title="1 week per second">7d/s</button>
           </div>
+        </div>
+        <div class="tester-row tester-date-row">
+          <label class="date-label" for="dateIn">Date
+            <input id="dateIn" class="mono" type="date" aria-label="Set test date"></label>
+          <button id="yearLapseBtn" class="btn small" type="button" aria-pressed="false" title="Advance the date ~20 days per second while holding the time of day">Year Lapse</button>
         </div>
         <div class="presets" id="presets" aria-label="Quick position presets">
           <button class="btn small mono" data-preset="09:15:00">09:15:00</button>
