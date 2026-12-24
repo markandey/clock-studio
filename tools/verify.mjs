@@ -63,7 +63,7 @@ fs.mkdirSync(opt.out, { recursive: true });
 // ---- static server (port 0) ----
 const MIME = { ".html": "text/html", ".js": "application/javascript", ".css": "text/css", ".webp": "image/webp",
   ".png": "image/png", ".svg": "image/svg+xml", ".json": "application/json", ".webmanifest": "application/manifest+json", ".mp4": "video/mp4", ".webm": "video/webm",
-  ".woff": "font/woff", ".woff2": "font/woff2", ".ico": "image/x-icon", ".jpg": "image/jpeg", ".glb": "model/gltf-binary" };
+  ".woff": "font/woff", ".woff2": "font/woff2", ".ico": "image/x-icon", ".jpg": "image/jpeg" };
 let server = null;
 let baseUrl = opt.url || (opt.live ? LIVE_URL : null);
 if (!baseUrl) {
@@ -132,7 +132,6 @@ async function prepareFace(page) {
   await page.evaluate(async () => {
     if (document.fonts && document.fonts.ready) await document.fonts.ready;
     await Promise.all([...document.images].map((im) => im.decode().catch(() => {})));
-    if (window.__studio3dReady) await window.__studio3dReady;
   });
   return idx;
 }
