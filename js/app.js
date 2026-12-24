@@ -154,6 +154,7 @@
     binary: '<svg viewBox="0 0 160 100"><rect width="160" height="100" fill="#06080f"/><g>' + binThumb() + '</g></svg>',
     solar: '<svg viewBox="0 0 160 100"><rect width="160" height="100" fill="#05070f"/><circle cx="80" cy="50" r="42" fill="none" stroke="#3d7fd6" stroke-width="7"/><path d="M38 50 A42 42 0 0 0 122 50" fill="none" stroke="#1a1f4a" stroke-width="7"/><circle cx="80" cy="50" r="34" fill="#0b0f1d"/><circle cx="80" cy="8" r="5" fill="#ffd24a"/><circle cx="80" cy="92" r="4" fill="#dfe6f5"/><line x1="80" y1="50" x2="66" y2="34" stroke="#f4f6ff" stroke-width="4"/><line x1="80" y1="50" x2="98" y2="28" stroke="#f4f6ff" stroke-width="3"/></svg>',
     neon: '<svg viewBox="0 0 160 100"><rect width="160" height="100" fill="#03040a"/><rect x="12" y="18" width="136" height="64" fill="none" stroke="rgba(0,240,255,.5)"/><text x="80" y="60" text-anchor="middle" font-family="Orbitron, sans-serif" font-weight="800" font-size="30" fill="#e8feff" style="filter:drop-shadow(0 0 5px #00e5ff)">21:45</text><g fill="#00e5ff"><rect x="20" y="88" width="8" height="4"/><rect x="31" y="88" width="8" height="4"/><rect x="42" y="88" width="8" height="4"/></g><rect x="53" y="88" width="8" height="4" fill="#ff3fd1"/></svg>',
+    sundial: '<svg viewBox="0 0 160 100"><rect width="160" height="100" fill="#101218"/><ellipse cx="80" cy="60" rx="54" ry="26" fill="#9a7a42"/><ellipse cx="80" cy="56" rx="54" ry="26" fill="#d9cca8" stroke="#c89e52" stroke-width="3"/><ellipse cx="80" cy="56" rx="34" ry="16" fill="#091024" stroke="#b68d46" stroke-width="1.5"/><polygon points="80,62 80,22 106,50" fill="rgba(16,14,24,.38)"/><polygon points="78,62 80,22 83,62" fill="#cfa253"/><circle cx="72" cy="52" r="1.4" fill="#fff"/><circle cx="88" cy="54" r="1.6" fill="#ffd9a0"/><circle cx="81" cy="48" r="1.2" fill="#cfe2ff"/><circle cx="66" cy="59" r="1.1" fill="#cfe2ff"/></svg>',
   };
   function binThumb() {
     let out = "";
@@ -284,7 +285,7 @@
   const stage = $("stage");
   let sx = 0, sy = 0, st = 0, pid = null, moved = false;
   stage.addEventListener("pointerdown", (e) => {
-    if (e.target.closest("button, input")) return;
+    if (e.target.closest("button, input, select, label, .sd-footer")) return;
     pid = e.pointerId; sx = e.clientX; sy = e.clientY; st = performance.now(); moved = false;
   });
   stage.addEventListener("pointermove", (e) => { if (pid === e.pointerId && (Math.abs(e.clientX - sx) > 10 || Math.abs(e.clientY - sy) > 10)) moved = true; });
@@ -301,7 +302,7 @@
   stage.addEventListener("pointercancel", () => { pid = null; });
 
   window.addEventListener("keydown", (e) => {
-    if (e.target.matches && e.target.matches("input")) return;
+    if (e.target.matches && e.target.matches("input, select, textarea")) return;
     if (e.key === "ArrowRight") { showFace(state.face + 1, 1); e.preventDefault(); }
     else if (e.key === "ArrowLeft") { showFace(state.face - 1, -1); e.preventDefault(); }
     else if (e.key === "Escape") { if (!picker.hidden) togglePicker(false); else if (!tester.hidden) toggleTester(false); else if (state.zen) setZen(false); }
