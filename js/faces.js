@@ -948,6 +948,42 @@
     },
   };
 
-  window.CLOCK_FACES = [swiss, bauhaus, pilot, flip, nixie, led, editorial, word, rings, binary, solar, neon];
+
+  /* =====================================================================
+     13. 3D STUDIO GLASS (WebGL Three.js, 100% offline)
+     ===================================================================== */
+  const studio3d = {
+    id: "studio-3d", name: "3D Studio Glass", kind: "analog", bg: "#e6e3dd", readout: true,
+    mount(host) {
+      this._disposed = false;
+      this._lastT = null;
+      this._ctrl = null;
+      let resolveReady;
+      window.__studio3dReady = new Promise((r) => { resolveReady = r; });
+      import("./studio3d.js").then(({ Studio3DController }) => {
+        if (this._disposed) { resolveReady(); return; }
+        this._ctrl = new Studio3DController(host);
+        if (this._lastT) this._ctrl.update(this._lastT);
+        this._ctrl.readyPromise.then(() => {
+          if (!this._disposed && this._lastT) this._ctrl.update(this._lastT);
+          resolveReady();
+        }, () => resolveReady());
+      }, (err) => {
+        console.error("Failed to load 3D Studio Glass: " + (err && (err.stack || err.message || err)));
+        resolveReady();
+      });
+    },
+    update(t) {
+      this._lastT = t;
+      if (this._ctrl) this._ctrl.update(t);
+    },
+    unmount() {
+      this._disposed = true;
+      if (this._ctrl) { this._ctrl.dispose(); this._ctrl = null; }
+      window.__studio3dReady = null;
+    },
+  };
+
+  window.CLOCK_FACES = [swiss, bauhaus, pilot, flip, nixie, led, editorial, word, rings, binary, solar, neon, studio3d];
   window.CLOCK_HELPERS = { t12, t24, wordPhrase };
 })();
