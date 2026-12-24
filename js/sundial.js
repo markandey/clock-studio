@@ -747,6 +747,7 @@
     readout: true,
 
     mount(host) {
+      activeSundialFace = this;
       this.loc = defaultLocation();
       this.stoneCanvas = createStonePattern();
       loadMoonPhoto();
@@ -1920,9 +1921,121 @@
   };
 
   window.CLOCK_FACES.push(sundial);
+  /* ---------------- Offline time-zone resolver for the selected sundial location ---------------- */
+  const TZ_ABBR = {
+    "Asia/Kolkata": "IST", "Asia/Calcutta": "IST", "Asia/Tokyo": "JST", "Atlantic/Reykjavik": "GMT",
+    "Australia/Sydney|660": "AEDT", "Australia/Sydney|600": "AEST", "Africa/Cairo|120": "EET", "Africa/Cairo|180": "EEST",
+    "Europe/Paris|60": "CET", "Europe/Paris|120": "CEST",
+  };
+  // Non-whole-hour zones for arbitrary map / custom coordinates: [name, offsetMin, latMin, latMax, lonMin, lonMax]
+  const HALF_HOUR_ZONES = [
+    { name: "Nepal", offsetMin: 345, lat: [26.3, 30.5], lon: [80.0, 88.3] },
+    { name: "India / Sri Lanka", offsetMin: 330, lat: [5.5, 36.0], lon: [68.0, 97.5] },
+    { name: "Iran", offsetMin: 210, lat: [25.0, 40.0], lon: [44.0, 63.4] },
+    { name: "Afghanistan", offsetMin: 270, lat: [29.3, 38.6], lon: [60.4, 74.9] },
+    { name: "Myanmar", offsetMin: 390, lat: [9.5, 28.6], lon: [92.1, 101.2] },
+    { name: "Central Australia", offsetMin: 570, lat: [-38.2, -10.9], lon: [128.9, 141.1] },
+    { name: "Newfoundland", offsetMin: -210, lat: [46.5, 60.5], lon: [-67.9, -52.5] },
+  ];
+  function offsetLabel(min) {
+    const sign = min < 0 ? "\u2212" : "+";
+    const a = Math.abs(min), h = Math.floor(a / 60), m = a % 60;
+    return "UTC" + sign + h + (m ? ":" + String(m).padStart(2, "0") : "");
+  }
+  function browserTimeZone() {
+    try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch (e) { return null; }
+  }
+  function browserOffsetMin(date) { return -date.getTimezoneOffset(); }
+  function validTZ(tz) {
+    if (!tz) return false;
+    try { new Intl.DateTimeFormat("en-US", { timeZone: tz }); return true; } catch (e) { return false; }
+  }
+  // Active sundial face instance (for its current location).
+  let activeSundialFace = null;
+  function activeLocation() {
+    if (activeSundialFace && activeSundialFace.loc) return activeSundialFace.loc;
+    return defaultLocation();
+  }
+  function zoneOffsetMin(tz, date) {
+    // offset of IANA zone at instant, via formatted parts
+    const p = zonedParts(date.getTime(), tz);
+    const asUTC = Date.UTC(p.year, p.month - 1, p.day, p.h, p.m, p.s);
+    return Math.round((asUTC - Math.floor(date.getTime() / 1000) * 1000) / 60000);
+  }
+  const partsCache = new Map();
+  function zonedParts(ms, tz) {
+    let fmt = partsCache.get(tz);
+    if (!fmt) {
+      fmt = new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric", weekday: "long", timeZoneName: "short" });
+      partsCache.set(tz, fmt);
+    }
+    const o = {};
+    for (const part of fmt.formatToParts(new Date(ms))) o[part.type] = part.value;
+    let h = +o.hour; if (h === 24) h = 0;
+    return { year: +o.year, month: +o.month, day: +o.day, h, m: +o.minute, s: +o.second, weekday: o.weekday, tzName: o.timeZoneName };
+  }
+  function getActiveTimeZone() {
+    const loc = activeLocation();
+    const preset = PRESETS.find((p) => p.id === loc.id);
+    if (preset && preset.tz && validTZ(preset.tz[0])) {
+      const tz = preset.tz[0];
+      return { tz, offsetMin: zoneOffsetMin(tz, new Date()), label: TZ_ABBR[tz] || null, source: "preset", location: loc };
+    }
+    if (loc.id === "gps") {
+      const tz = browserTimeZone();
+      if (validTZ(tz)) return { tz, offsetMin: browserOffsetMin(new Date()), label: TZ_ABBR[tz] || null, source: "gps", location: loc };
+      return { tz: null, offsetMin: browserOffsetMin(new Date()), label: null, source: "gps", location: loc };
+    }
+    for (const z of HALF_HOUR_ZONES) {
+      if (loc.lat >= z.lat[0] && loc.lat <= z.lat[1] && loc.lon >= z.lon[0] && loc.lon <= z.lon[1]) {
+        return { tz: null, offsetMin: z.offsetMin, label: offsetLabel(z.offsetMin), source: "box", location: loc };
+      }
+    }
+    const off = Math.round(loc.lon / 15) * 60;
+    return { tz: null, offsetMin: off, label: offsetLabel(off), source: "nautical", location: loc };
+  }
+  const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  function partsForActiveZone(ms) {
+    const z = getActiveTimeZone();
+    const date = new Date(ms);
+    let p;
+    if (z.tz) {
+      p = zonedParts(ms, z.tz);
+      const off = zoneOffsetMin(z.tz, date);
+      let label = z.label || TZ_ABBR[z.tz + "|" + zoneOffsetMin(z.tz, date)] || null;
+      if (!label) {
+        const n = p.tzName || "";
+        label = /^[A-Z]{2,5}$/.test(n) ? n : offsetLabel(off);
+      }
+      p.offsetMin = off;
+      p.tzLabel = label;
+    } else {
+      const d = new Date(ms + z.offsetMin * 60000);
+      p = { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate(), h: d.getUTCHours(), m: d.getUTCMinutes(), s: d.getUTCSeconds(), weekday: WEEKDAYS[d.getUTCDay()], offsetMin: z.offsetMin, tzLabel: z.label || offsetLabel(z.offsetMin) };
+    }
+    p.ms = date.getMilliseconds();
+    p.tz = z.tz;
+    return p;
+  }
+  // Convert a wall-clock time in the active zone to an instant (ms).
+  function zonedTimeToMs(year, month, day, h, m, s, msec) {
+    const z = getActiveTimeZone();
+    const target = Date.UTC(year, month - 1, day, h, m, s || 0, msec || 0);
+    if (!z.tz) return target - z.offsetMin * 60000;
+    let guess = target;
+    for (let i = 0; i < 3; i++) {
+      const off = zoneOffsetMin(z.tz, new Date(guess));
+      guess = target - off * 60000;
+    }
+    return guess;
+  }
+
   window.SUNDIAL_ASTRO = {
     computeAstronomy, CONSTELLATIONS, PRESETS,
     // Solar altitude (deg) at an instant for the sundial's active location.
+    getActiveTimeZone,
+    partsForActiveZone,
+    zonedTimeToMs,
     solarAltitude(date, face) {
       const loc = (face && face.loc) ? face.loc : defaultLocation();
       return computeAstronomy(date, loc.lat, loc.lon).altDeg;

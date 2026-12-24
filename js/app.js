@@ -35,14 +35,41 @@
     current: null,
   };
 
+  /* ---------------- Sundial location time zone ---------------- */
+  const MONTHS_UP = ["JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER"];
+  function sundialZoneActive() {
+    return !!(active && active.id === "sundial" && window.SUNDIAL_ASTRO && window.SUNDIAL_ASTRO.partsForActiveZone);
+  }
+  // Wall-clock parts for the time the bottom clock should show.
+  function displayParts(ms) {
+    if (sundialZoneActive()) return window.SUNDIAL_ASTRO.partsForActiveZone(ms);
+    const d = new Date(ms);
+    return { h: d.getHours(), m: d.getMinutes(), s: d.getSeconds(), ms: d.getMilliseconds(), year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate(), tzLabel: null };
+  }
+  function zonedDateLong(p) {
+    const wd = p.weekday || "";
+    return (wd + ", " + p.day + " " + MONTHS_UP[p.month - 1] + " " + p.year).toUpperCase();
+  }
+
   /* ---------------- time engine ---------------- */
   const YEAR_LAPSE_DAYS_PER_SEC = 20;
   function lockTimeOfDay(ms, tod) {
+    if (tod.zoned && sundialZoneActive()) {
+      const A = window.SUNDIAL_ASTRO;
+      const p = A.partsForActiveZone(ms);
+      // keep the location's calendar date, set its wall-clock time
+      let t = A.zonedTimeToMs(p.year, p.month, p.day, tod.h, tod.m, tod.s, tod.ms || 0);
+      return t;
+    }
     const d = new Date(ms);
     d.setHours(tod.h, tod.m, tod.s, tod.ms || 0);
     return d.getTime();
   }
   function captureTod(ms) {
+    if (sundialZoneActive()) {
+      const p = window.SUNDIAL_ASTRO.partsForActiveZone(ms);
+      return { h: p.h, m: p.m, s: p.s, ms: p.ms, zoned: true };
+    }
     const d = new Date(ms);
     return { h: d.getHours(), m: d.getMinutes(), s: d.getSeconds(), ms: d.getMilliseconds() };
   }
@@ -177,8 +204,8 @@
   function setTod(ms, h, m) { const d = new Date(ms); d.setHours(h, m, 0, 0); return d.getTime(); }
   function applyYearLapseSky() {
     if (!state.yearLapse) return;
-    if (state.skyMode === "day") state.yearTod = { h: 12, m: 0, s: 0, ms: 0 };
-    else if (state.skyMode === "night") state.yearTod = { h: 23, m: 30, s: 0, ms: 0 };
+    if (state.skyMode === "day") state.yearTod = { h: 12, m: 0, s: 0, ms: 0, zoned: sundialZoneActive() };
+    else if (state.skyMode === "night") state.yearTod = { h: 23, m: 30, s: 0, ms: 0, zoned: sundialZoneActive() };
   }
   // Called each frame before drawing: while test playback runs, skip disallowed frames.
   function enforceSkyPlayback() {
@@ -230,11 +257,17 @@
     readout.classList.toggle("hidden-strip", !showStrip);
     if (showStrip) {
       const p = readout.querySelector(".ro-primary"), s = readout.querySelector(".ro-secondary");
+      let tt = t, dateText = t.dateLong;
+      if (sundialZoneActive()) {
+        const zp = window.SUNDIAL_ASTRO.partsForActiveZone(ms);
+        tt = { h: zp.h, m: zp.m, s: zp.s };
+        dateText = zonedDateLong(zp) + " \u00b7 " + zp.tzLabel;
+      }
       if (state.fmt === "both") {
-        p.textContent = t12(t, true); s.textContent = t24(t, true); s.hidden = false;
-      } else if (state.fmt === "12") { p.textContent = t12(t, true); s.hidden = true; }
-      else { p.textContent = t24(t, true); s.hidden = true; }
-      readout.querySelector(".ro-date").textContent = t.dateLong;
+        p.textContent = t12(tt, true); s.textContent = t24(tt, true); s.hidden = false;
+      } else if (state.fmt === "12") { p.textContent = t12(tt, true); s.hidden = true; }
+      else { p.textContent = t24(tt, true); s.hidden = true; }
+      readout.querySelector(".ro-date").textContent = dateText;
     }
     // tester live values
     if (!$("tester").hidden) syncTesterValues(t, ms);
@@ -312,18 +345,33 @@
   $("testerClose").addEventListener("click", () => toggleTester(false));
 
   function setTestHMS(h, m, s) {
-    const d = new Date(nowMsSafe());
-    d.setHours(h, m, s, 0);
-    if (state.yearLapse) state.yearTod = { h, m, s, ms: 0 };
+    const cur = nowMsSafe();
+    let d;
+    if (sundialZoneActive()) {
+      const A = window.SUNDIAL_ASTRO;
+      const p = A.partsForActiveZone(cur);
+      d = new Date(A.zonedTimeToMs(p.year, p.month, p.day, h, m, s, 0));
+    } else {
+      d = new Date(cur);
+      d.setHours(h, m, s, 0);
+    }
+    if (state.yearLapse) state.yearTod = { h, m, s, ms: 0, zoned: sundialZoneActive() };
     enterTest(d.getTime());
   }
   function setTestDate(ymd) {
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd || "");
     if (!m) return;
-    const cur = new Date(nowMsSafe());
-    const next = new Date(cur.getTime());
-    next.setFullYear(+m[1], +m[2] - 1, +m[3]);
-    next.setHours(cur.getHours(), cur.getMinutes(), cur.getSeconds(), cur.getMilliseconds());
+    const curMs = nowMsSafe();
+    let next;
+    if (sundialZoneActive()) {
+      const p = window.SUNDIAL_ASTRO.partsForActiveZone(curMs);
+      next = new Date(window.SUNDIAL_ASTRO.zonedTimeToMs(+m[1], +m[2], +m[3], p.h, p.m, p.s, p.ms));
+    } else {
+      const cur = new Date(curMs);
+      next = new Date(cur.getTime());
+      next.setFullYear(+m[1], +m[2] - 1, +m[3]);
+      next.setHours(cur.getHours(), cur.getMinutes(), cur.getSeconds(), cur.getMilliseconds());
+    }
     if (state.yearLapse) state.yearTod = captureTod(cur);
     enterTest(next.getTime());
   }
@@ -366,6 +414,15 @@
   }
   let lastInputSync = "";
   function syncTesterValues(t, ms) {
+    if (sundialZoneActive()) {
+      const zp = window.SUNDIAL_ASTRO.partsForActiveZone(ms);
+      t = Object.assign({}, t, { h: zp.h, m: zp.m, s: zp.s });
+      const dateEl0 = $("dateIn");
+      if (dateEl0 && document.activeElement !== dateEl0) {
+        const dv0 = zp.year + "-" + pad(zp.month) + "-" + pad(zp.day);
+        if (dateEl0.value !== dv0) dateEl0.value = dv0;
+      }
+    }
     $("outH").textContent = pad(t.h); $("outM").textContent = pad(t.m); $("outS").textContent = pad(t.s);
     if (document.activeElement !== $("slH")) $("slH").value = t.h;
     if (document.activeElement !== $("slM")) $("slM").value = t.m;
@@ -374,7 +431,7 @@
     $("testerNow").textContent = v + (state.mode === "test" ? "" : " live");
     if (document.activeElement !== $("timeInput") && v !== lastInputSync) { $("timeInput").value = v; lastInputSync = v; }
     const dateEl = $("dateIn");
-    if (dateEl && document.activeElement !== dateEl) {
+    if (dateEl && document.activeElement !== dateEl && !sundialZoneActive()) {
       const dv = t.date.getFullYear() + "-" + pad(t.date.getMonth() + 1) + "-" + pad(t.date.getDate());
       if (dateEl.value !== dv) dateEl.value = dv;
     }
