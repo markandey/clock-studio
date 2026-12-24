@@ -446,6 +446,33 @@
     return c;
   }
 
+  // Horizon twilight wash on the dark sky disc. The sky disc is treated as the horizon dome:
+  // the rim point in the Sun's azimuth is where the Sun sits below the horizon. Returns a sampler
+  // giving 0..1 wash at a screen point, plus the drawing parameters.
+  function horizonWashModel(altDeg, skyNight) {
+    // Strength: faint deep-night navy band -> brighter, wider wash through astronomical/nautical/civil twilight.
+    const rise = smootherstep(-34, -1.5, altDeg);
+    const strength = lerp(0.48, 1.0, rise);
+    // Reach inward from the sun-side rim (fraction of aperture radius).
+    const reach = lerp(0.42, 1.25, smootherstep(-32, -1, altDeg));
+    // Angular spread around the Sun's azimuth (radians, half width where it fades out).
+    const spread = lerp(1.25, 2.25, smootherstep(-30, -2, altDeg));
+    // Warm tint close to the horizon near sunrise/sunset; cool navy deeper in the night.
+    const warm = smootherstep(-15, -3, altDeg);
+    return { strength: strength * skyNight, reach, spread, warm, rise };
+  }
+  function horizonWashAt(model, cx, cy, apR, sunAzDeg, x, y) {
+    if (model.strength <= 0.002) return 0;
+    const dx = x - cx, dy = y - cy;
+    const rn = Math.hypot(dx, dy) / apR;
+    const az = Math.atan2(dx, -dy);
+    let dAz = az - sunAzDeg * RAD;
+    dAz = Math.atan2(Math.sin(dAz), Math.cos(dAz));
+    const ang = smootherstep(model.spread, model.spread * 0.15, Math.abs(dAz));
+    const rad = smootherstep(1 - model.reach, 1.02, rn);
+    return clamp(model.strength * ang * rad, 0, 1);
+  }
+
   // Composite the lunar photo with physically curved phase shading into a cached offscreen canvas.
   let moonPhaseCache = { key: "", canvas: null };
   function renderMoonPhase(tex, k, size) {
@@ -486,9 +513,15 @@
         const limb = 0.86 + 0.14 * Math.pow(z, 0.6);
         const term = 0.72 + 0.28 * smootherstep(0, 0.35, mu);
         const shade = lerp(earth, limb * term, lit);
-        d[idx] = d[idx] * shade * lerp(0.80, 1, lit);
-        d[idx + 1] = d[idx + 1] * shade * lerp(0.86, 1, lit);
-        d[idx + 2] = Math.min(255, d[idx + 2] * shade * lerp(1.02, 1, lit));
+        // Sunlit side: lift the mid-grey LRO albedo to luminous silver-white with a highlight curve,
+        // keeping maria as clean cool charcoal and preserving crater detail. Blended in by "lit"
+        // so the night side stays deep and dark with only faint earthshine.
+        const v0 = d[idx] / 255;
+        const lifted = Math.pow(clamp((v0 - 0.05) / (0.58 - 0.05), 0, 1), 0.78);
+        const vLit = lerp(v0, lifted, 0.92 * lit) * 255;
+        d[idx] = vLit * shade * lerp(0.80, 0.985, lit);
+        d[idx + 1] = vLit * shade * lerp(0.86, 0.992, lit);
+        d[idx + 2] = Math.min(255, vLit * shade * lerp(1.02, 1.0, lit) + 3 * lit);
       }
     }
     g.putImageData(img, 0, 0);
@@ -1085,6 +1118,9 @@
       // Moon phase emblem on the outer rim at the Moon's true azimuth.
       if (this.lastMoon) this.drawMoonMarker(ctx, cam, this.lastMoon, fx);
 
+      // Night pointer on top of everything inside the sky aperture.
+      if (fx.sky > 0.002 || fx.uma > 0.002) this.drawNightArrow(ctx, cam, t, astro, fx);
+
       ctx.restore();
     },
 
@@ -1487,32 +1523,20 @@
         const rm1 = rInner + m * stepR;
         const rMid = (rm0 + rm1) * 0.5;
         const isCur = m === currentMonth;
-        if (isCur) {
-          // Soft luminous coating band across the current-month ring
-          ctx.beginPath();
-          ctx.arc(cx, cy, R * rMid, 0, Math.PI * 2);
-          ctx.shadowBlur = 0;
-          ctx.strokeStyle = rgba(coat, lerp(0.07, 0.16, lume));
-          ctx.lineWidth = R * stepR * 0.92;
-          ctx.stroke();
-          for (const rr of [rm0, rm1]) {
-            ctx.beginPath();
-            ctx.arc(cx, cy, R * rr, 0, Math.PI * 2);
-            ctx.shadowBlur = glowPx;
-            ctx.shadowColor = rgba([168, 255, 202], 0.85 * lume);
-            ctx.strokeStyle = rgba(coat, coatA);
-            ctx.lineWidth = 1.1;
-            ctx.stroke();
-          }
-          ctx.shadowBlur = 0;
-        } else {
-          ctx.beginPath();
-          ctx.arc(cx, cy, R * rm1, 0, Math.PI * 2);
-          ctx.strokeStyle = rgba(engrave, engraveA);
-          ctx.lineWidth = 0.75;
-          ctx.stroke();
-        }
+        // All 12 month circles share one faint reference style: no highlighted current-month band,
+        // so nothing bright sits at the aperture edge where the night arrow points.
+        ctx.beginPath();
+        ctx.arc(cx, cy, R * rm1, 0, Math.PI * 2);
+        ctx.strokeStyle = rgba(engrave, engraveA);
+        ctx.lineWidth = 0.75;
+        ctx.stroke();
       }
+      // Outermost month circle (month 12 outer edge)
+      ctx.beginPath();
+      ctx.arc(cx, cy, R * rOuter, 0, Math.PI * 2);
+      ctx.strokeStyle = rgba(engrave, engraveA);
+      ctx.lineWidth = 0.75;
+      ctx.stroke();
       // Outermost boundary ring (month 12 outer edge is rOuter; month 1 inner edge)
       ctx.beginPath();
       ctx.arc(cx, cy, R * rInner, 0, Math.PI * 2);
@@ -1532,10 +1556,9 @@
         const p1 = starPoint(cx, cy, R * rm1, angM);
         const isCur = m === currentMonth;
         if (isCur) {
-          ctx.shadowBlur = glowPx;
-          ctx.shadowColor = rgba([168, 255, 202], 0.85 * lume);
-          ctx.strokeStyle = rgba(coat, lerp(0.32, 1, lume));
-          ctx.lineWidth = 2.0;
+          ctx.shadowBlur = 0;
+          ctx.strokeStyle = rgba(mix3([120, 96, 56], [206, 176, 112], sky), lerp(0.55, 0.7, sky));
+          ctx.lineWidth = 1.4;
         } else {
           ctx.shadowBlur = 0;
           ctx.strokeStyle = rgba(mix3([120, 96, 56], [206, 176, 112], sky), lerp(0.42, 0.55, sky));
@@ -1557,10 +1580,9 @@
         const p0 = starPoint(cx, cy, R * (cur0 + stepR * 0.12), angH);
         const p1 = starPoint(cx, cy, R * (cur1 - stepR * 0.12), angH);
         const major = h % 3 === 0;
-        ctx.shadowBlur = glowPx * 0.8;
-        ctx.shadowColor = rgba([168, 255, 202], 0.8 * lume);
-        ctx.strokeStyle = rgba(coat, (major ? lerp(0.30, 1.0, lume) : lerp(0.18, 0.6, lume)));
-        ctx.lineWidth = major ? 1.6 : 1.0;
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = rgba(coat, (major ? lerp(0.30, 0.62, lume) : lerp(0.18, 0.38, lume)));
+        ctx.lineWidth = major ? 1.3 : 0.9;
         ctx.beginPath();
         ctx.moveTo(p0.x, p0.y);
         ctx.lineTo(p1.x, p1.y);
@@ -1667,93 +1689,30 @@
       ctx.restore();
     },
 
-    drawNightMirrorAndIris(ctx, cam, t, astro, fx, currentMonth, sunX, sunY) {
+
+    // Ursa Major sightline and night arrow, drawn last so rings, pole and labels never hide the arrow tip.
+    drawNightArrow(ctx, cam, t, astro, fx) {
       const { cx, cy, R } = cam;
       const apertureR = 0.77;
-      const skyNight = fx.sky;
+      const umaVis = fx.uma;
       const lume = fx.lume;
-
+      if (umaVis <= 0.01) return;
+      const lstDeg = astro.lstDeg;
+      const maxStarR = R * apertureR * 0.93;
+      const projectStar = (st) => {
+        const raDeg = st[1] * 15;
+        const decDeg = st[2];
+        const rNorm = clamp((90 - decDeg) / 104, 0, 0.98);
+        const ang = (raDeg - lstDeg) * RAD;
+        return { x: cx + rNorm * maxStarR * Math.sin(ang), y: cy + rNorm * maxStarR * Math.cos(ang) };
+      };
+      const uma = CONSTELLATIONS.find((c) => c.name === "Ursa Major");
+      const umaPts = uma.stars.map(projectStar);
       ctx.save();
       ctx.beginPath();
       ctx.arc(cx, cy, R * apertureR, 0, Math.PI * 2);
       ctx.clip();
-      // Smooth daylight <-> night crossfade instead of a mechanical shutter.
       ctx.shadowBlur = 0;
-
-      // 1. Plain Flat Deep Dark Background (zero nebula wash, zero glare), washing in over +10° -> -12°
-      ctx.globalAlpha = skyNight;
-      ctx.fillStyle = "#06070a";
-      ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
-      // Indigo dusk tint around -4° .. -8°, settling back to plain dark by -12°
-      const dusk = Math.sin(Math.PI * clamp((skyNight - 0.3) / 0.68, 0, 1));
-      if (dusk > 0.01) {
-        ctx.fillStyle = "rgba(22, 28, 58, " + (0.5 * dusk) + ")";
-        ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
-      }
-      // Warm amber sunset / sunrise glow over the dimming plate around +2° .. -3°
-      ctx.globalAlpha = 1;
-      const amberDusk = fx.golden * Math.sin(Math.PI * skyNight);
-      if (amberDusk > 0.01) {
-        const ag = ctx.createRadialGradient(cx, cy, R * 0.05, cx, cy, R * apertureR);
-        ag.addColorStop(0, "rgba(240, 146, 56, " + (0.62 * amberDusk) + ")");
-        ag.addColorStop(1, "rgba(206, 108, 38, " + (0.50 * amberDusk) + ")");
-        ctx.fillStyle = ag;
-        ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
-      }
-
-      // 2. Same 12-Month Concentric Rings in Night Mode (current month highlighted in subtle gold/amber)
-      const starVis = fx.stars;          // faint background constellations
-      const umaVis = fx.uma;             // Ursa Major, sightline and arrow emerge first
-      const ringVis = skyNight;          // night month rings follow the sky crossfade
-      const dialVis = Math.max(umaVis, ringVis * 0.8);
-      ctx.shadowBlur = 0;
-      if (skyNight > 0.01 || starVis > 0.01) {
-        // 3. One rigid sidereal sky: all 12 constellations share the same J2000 polar projection.
-        const lstDeg = astro.lstDeg;
-        const maxStarR = R * apertureR * 0.93;
-        const projectStar = (st) => {
-          const raDeg = st[1] * 15;
-          const decDeg = st[2];
-          const rNorm = clamp((90 - decDeg) / 104, 0, 0.98);
-          const ang = (raDeg - lstDeg) * RAD;
-          return {
-            name: st[0],
-            x: cx + rNorm * maxStarR * Math.sin(ang),
-            y: cy + rNorm * maxStarR * Math.cos(ang),
-            mag: st[3],
-            rNorm,
-          };
-        };
-
-        ctx.shadowBlur = 0;
-        const uma = CONSTELLATIONS.find((c) => c.name === "Ursa Major");
-        const umaPts = uma.stars.map(projectStar);
-
-        // Faded crisp point dots for the other 11 constellations (no lines, no labels, no glare)
-        for (const c of CONSTELLATIONS) {
-          if (c.name === "Ursa Major") continue;
-          for (const st of c.stars) {
-            const p = projectStar(st);
-            const dotR = clamp(1.65 - p.mag * 0.16, 0.85, 1.75);
-            const op = starVis * clamp(0.36 - p.mag * 0.035, 0.18, 0.36);
-            ctx.fillStyle = "rgba(195, 204, 218, " + op + ")";
-            ctx.beginPath();
-            ctx.arc(p.x, p.y, dotR, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
-
-        // Hero: Ursa Major at true scale, brighter, with Big Dipper lines (crisp, no glow)
-        ctx.shadowBlur = 0;
-        ctx.strokeStyle = "rgba(236, 232, 220, " + (0.72 * umaVis) + ")";
-        ctx.lineWidth = 1.05;
-        ctx.beginPath();
-        for (const [i, j] of URSA_MAJOR_LINES) {
-          ctx.moveTo(umaPts[i].x, umaPts[i].y);
-          ctx.lineTo(umaPts[j].x, umaPts[j].y);
-        }
-        ctx.stroke();
-
         // Subtle sightline from Merak through Dubhe toward the pole and onward to the opposite rim
         const merak = umaPts[1], dubhe = umaPts[0];
         let vx = dubhe.x - merak.x, vy = dubhe.y - merak.y;
@@ -1802,10 +1761,146 @@
         ctx.stroke();
         ctx.restore();
 
+      ctx.restore();
+    },
+
+    drawNightMirrorAndIris(ctx, cam, t, astro, fx, currentMonth, sunX, sunY) {
+      const { cx, cy, R } = cam;
+      const apertureR = 0.77;
+      const skyNight = fx.sky;
+      const lume = fx.lume;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, R * apertureR, 0, Math.PI * 2);
+      ctx.clip();
+      // Smooth daylight <-> night crossfade instead of a mechanical shutter.
+      ctx.shadowBlur = 0;
+
+      // 1. Plain Flat Deep Dark Background (zero nebula wash, zero glare), washing in over +10° -> -12°
+      ctx.globalAlpha = skyNight;
+      ctx.fillStyle = "#06070a";
+      ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+      // Indigo dusk tint around -4° .. -8°, settling back to plain dark by -12°
+      const dusk = Math.sin(Math.PI * clamp((skyNight - 0.3) / 0.68, 0, 1));
+      if (dusk > 0.01) {
+        ctx.fillStyle = "rgba(22, 28, 58, " + (0.5 * dusk) + ")";
+        ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+      }
+      // Warm amber sunset / sunrise glow over the dimming plate around +2° .. -3°
+      ctx.globalAlpha = 1;
+      const amberDusk = fx.golden * Math.sin(Math.PI * skyNight);
+      if (amberDusk > 0.01) {
+        const ag = ctx.createRadialGradient(cx, cy, R * 0.05, cx, cy, R * apertureR);
+        ag.addColorStop(0, "rgba(240, 146, 56, " + (0.62 * amberDusk) + ")");
+        ag.addColorStop(1, "rgba(206, 108, 38, " + (0.50 * amberDusk) + ")");
+        ctx.fillStyle = ag;
+        ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+      }
+
+      // 1b. Shifting horizon twilight wash on the Sun's side of the dark sky rim.
+      const apR = R * apertureR;
+      const wash = horizonWashModel(astro.altDeg, skyNight);
+      if (wash.strength > 0.004) {
+        const sa = astro.azDeg * RAD;
+        const hx = cx + Math.sin(sa) * apR;
+        const hy = cy - Math.cos(sa) * apR;
+        const reachPx = apR * wash.reach;
+        ctx.save();
+        ctx.globalAlpha = 1;
+        // Cool twilight / navy body of the wash
+        const wg = ctx.createRadialGradient(hx, hy, 0, hx, hy, reachPx);
+        const cool = mix3([34, 48, 92], [96, 124, 184], wash.rise);
+        const aMax = lerp(0.58, 0.86, wash.rise) * skyNight;
+        wg.addColorStop(0, rgba(cool, aMax));
+        wg.addColorStop(0.35, rgba(cool, aMax * 0.62));
+        wg.addColorStop(0.7, rgba(mix3(cool, [40, 52, 96], 0.5), aMax * 0.24));
+        wg.addColorStop(1, rgba(cool, 0));
+        ctx.fillStyle = wg;
+        ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+        // Warm horizon glow right at the rim near sunrise / sunset
+        if (wash.warm > 0.01) {
+          const hg = ctx.createRadialGradient(hx, hy, 0, hx, hy, reachPx * 0.62);
+          const wa = 0.62 * wash.warm * skyNight;
+          hg.addColorStop(0, "rgba(244, 164, 92, " + wa + ")");
+          hg.addColorStop(0.4, "rgba(214, 128, 96, " + (wa * 0.45) + ")");
+          hg.addColorStop(1, "rgba(180, 110, 110, 0)");
+          ctx.fillStyle = hg;
+          ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+        }
+        // Soft horizon arc: a thin luminous curve hugging the sun-side rim
+        ctx.beginPath();
+        ctx.arc(cx, cy, apR * 0.985, 0, Math.PI * 2);
+        const arcG = ctx.createRadialGradient(hx, hy, 0, hx, hy, apR * lerp(0.9, 1.6, wash.rise));
+        const arcC = mix3([70, 88, 140], [250, 196, 130], wash.warm);
+        arcG.addColorStop(0, rgba(arcC, lerp(0.30, 0.75, wash.rise) * skyNight));
+        arcG.addColorStop(1, rgba(arcC, 0));
+        ctx.strokeStyle = arcG;
+        ctx.lineWidth = Math.max(1.2, R * 0.006);
+        ctx.stroke();
+        ctx.restore();
+      }
+      const washFade = (x, y) => 1 - 0.94 * horizonWashAt(wash, cx, cy, apR, astro.azDeg, x, y);
+
+      // 2. Same 12-Month Concentric Rings in Night Mode (current month highlighted in subtle gold/amber)
+      const starVis = fx.stars;          // faint background constellations
+      const umaVis = fx.uma;             // Ursa Major, sightline and arrow emerge first
+      const ringVis = skyNight;          // night month rings follow the sky crossfade
+      const dialVis = Math.max(umaVis, ringVis * 0.8);
+      ctx.shadowBlur = 0;
+      if (skyNight > 0.01 || starVis > 0.01) {
+        // 3. One rigid sidereal sky: all 12 constellations share the same J2000 polar projection.
+        const lstDeg = astro.lstDeg;
+        const maxStarR = R * apertureR * 0.93;
+        const projectStar = (st) => {
+          const raDeg = st[1] * 15;
+          const decDeg = st[2];
+          const rNorm = clamp((90 - decDeg) / 104, 0, 0.98);
+          const ang = (raDeg - lstDeg) * RAD;
+          return {
+            name: st[0],
+            x: cx + rNorm * maxStarR * Math.sin(ang),
+            y: cy + rNorm * maxStarR * Math.cos(ang),
+            mag: st[3],
+            rNorm,
+          };
+        };
+
+        ctx.shadowBlur = 0;
+        const uma = CONSTELLATIONS.find((c) => c.name === "Ursa Major");
+        const umaPts = uma.stars.map(projectStar);
+
+        // Faded crisp point dots for the other 11 constellations (no lines, no labels, no glare)
+        for (const c of CONSTELLATIONS) {
+          if (c.name === "Ursa Major") continue;
+          for (const st of c.stars) {
+            const p = projectStar(st);
+            const dotR = clamp(1.65 - p.mag * 0.16, 0.85, 1.75);
+            const op = starVis * clamp(0.36 - p.mag * 0.035, 0.18, 0.36) * washFade(p.x, p.y);
+            if (op < 0.004) continue;
+            ctx.fillStyle = "rgba(195, 204, 218, " + op + ")";
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, dotR, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // Hero: Ursa Major at true scale, brighter, with Big Dipper lines (crisp, no glow)
+        ctx.shadowBlur = 0;
+        ctx.lineWidth = 1.05;
+        for (const [i, j] of URSA_MAJOR_LINES) {
+          const f = washFade((umaPts[i].x + umaPts[j].x) / 2, (umaPts[i].y + umaPts[j].y) / 2);
+          ctx.strokeStyle = "rgba(236, 232, 220, " + (0.72 * umaVis * f) + ")";
+          ctx.beginPath();
+          ctx.moveTo(umaPts[i].x, umaPts[i].y);
+          ctx.lineTo(umaPts[j].x, umaPts[j].y);
+          ctx.stroke();
+        }
+
         ctx.shadowBlur = 0;
         for (const p of umaPts) {
           const dotR = clamp(3.15 - p.mag * 0.28, 1.8, 3.0);
-          ctx.fillStyle = "rgba(255, 250, 238, " + umaVis + ")";
+          ctx.fillStyle = "rgba(255, 250, 238, " + (umaVis * washFade(p.x, p.y)) + ")";
           ctx.beginPath();
           ctx.arc(p.x, p.y, dotR, 0, Math.PI * 2);
           ctx.fill();
