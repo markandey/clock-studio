@@ -31,6 +31,7 @@
     speed: 1,
     yearLapse: false,
     yearTod: null,       // locked local time-of-day {h,m,s,ms} while Year Lapse runs
+    skyMode: "auto",     // auto | day | night  (Test Time day/night filter)
     current: null,
   };
 
@@ -142,9 +143,83 @@
     if (meta) meta.setAttribute("content", f.bg);
   }
 
+  /* ---------------- Day Only / Night Only filter ---------------- */
+  const DAY_MIN_ALT = 2;     // Day Only: frames must have sun altitude >= 2 deg
+  const NIGHT_MAX_ALT = -8;  // Night Only: frames must have sun altitude <= -8 deg
+  function onSundial() { return !!(active && active.id === "sundial" && window.SUNDIAL_ASTRO && window.SUNDIAL_ASTRO.solarAltitude); }
+  function sunAlt(ms) { return window.SUNDIAL_ASTRO.solarAltitude(new Date(ms), FACES.find((f) => f.id === "sundial")); }
+  function frameAllowed(ms, mode) {
+    if (mode === "auto") return true;
+    if (onSundial()) {
+      const alt = sunAlt(ms);
+      return mode === "day" ? alt >= DAY_MIN_ALT : alt <= NIGHT_MAX_ALT;
+    }
+    const h = new Date(ms).getHours() + new Date(ms).getMinutes() / 60;
+    const daytime = h >= 6 && h < 18;
+    return mode === "day" ? daytime : !daytime;
+  }
+  // Next instant at or after ms that satisfies the filter (scans forward in small steps, up to ~400 days).
+  function nextAllowed(ms, mode) {
+    if (frameAllowed(ms, mode)) return ms;
+    const step = 4 * 60000;
+    let t = ms;
+    for (let i = 0; i < 400 * 360; i++) {
+      t += step;
+      if (frameAllowed(t, mode)) {
+        // refine to ~1 minute
+        let lo = t - step, hi = t;
+        while (hi - lo > 60000) { const mid = (lo + hi) / 2; if (frameAllowed(mid, mode)) hi = mid; else lo = mid; }
+        return hi;
+      }
+    }
+    return ms;
+  }
+  function setTod(ms, h, m) { const d = new Date(ms); d.setHours(h, m, 0, 0); return d.getTime(); }
+  function applyYearLapseSky() {
+    if (!state.yearLapse) return;
+    if (state.skyMode === "day") state.yearTod = { h: 12, m: 0, s: 0, ms: 0 };
+    else if (state.skyMode === "night") state.yearTod = { h: 23, m: 30, s: 0, ms: 0 };
+  }
+  // Called each frame before drawing: while test playback runs, skip disallowed frames.
+  function enforceSkyPlayback() {
+    if (state.mode !== "test" || state.skyMode === "auto") return;
+    if (state.yearLapse) { applyYearLapseSky(); return; }
+    if (!state.playing) return;
+    const ms = nowMs();
+    if (!frameAllowed(ms, state.skyMode)) rebase(nextAllowed(ms, state.skyMode));
+  }
+  function setSkyMode(mode) {
+    if (!["auto", "day", "night"].includes(mode)) return;
+    state.skyMode = mode;
+    if (state.mode !== "test") { syncTesterUI(); return; }
+    const ms = nowMs();
+    if (state.yearLapse) {
+      if (mode === "auto") { /* keep current locked time of day */ }
+      applyYearLapseSky();
+      rebase(ms);
+    } else if (mode !== "auto" && !frameAllowed(ms, mode)) {
+      let target;
+      if (mode === "night") {
+        const t2330 = setTod(ms, 23, 30);
+        target = (t2330 > ms && frameAllowed(t2330, "night")) ? t2330 : nextAllowed(ms, "night");
+      } else {
+        // next morning: first allowed instant, then one hour later (sun well up), else noon
+        const first = nextAllowed(ms, "day");
+        const plus1 = first + 3600000;
+        target = frameAllowed(plus1, "day") ? plus1 : first;
+      }
+      rebase(target);
+    } else {
+      rebase(ms);
+    }
+    syncTesterUI();
+    if (active) renderStep();
+  }
+
   /* ---------------- render loop ---------------- */
   const readout = $("readout");
   function renderStep() {
+    enforceSkyPlayback();
     const ms = nowMs();
     const t = timeParts(ms);
     state.current = t;
@@ -258,6 +333,7 @@
       if (state.mode !== "test") state.mode = "test";
       state.yearLapse = true;
       state.yearTod = captureTod(ms);
+      applyYearLapseSky();
       state.playing = true;
       rebase(ms);
     } else if (state.yearLapse) {
@@ -286,6 +362,7 @@
     }
     $("playBtn").textContent = state.playing ? "❚❚ Pause" : "▶ Play";
     document.querySelectorAll("#speedSeg button").forEach((b) => b.setAttribute("aria-checked", String(!state.yearLapse && +b.dataset.speed === state.speed)));
+    document.querySelectorAll("#skySeg button").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.sky === state.skyMode)));
   }
   let lastInputSync = "";
   function syncTesterValues(t, ms) {
@@ -339,6 +416,11 @@
   });
   $("dateIn").addEventListener("change", () => setTestDate($("dateIn").value));
   $("yearLapseBtn").addEventListener("click", () => setYearLapse(!state.yearLapse));
+  $("skySeg").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-sky]"); if (!b) return;
+    if (state.mode !== "test") { state.mode = "test"; }
+    setSkyMode(b.dataset.sky);
+  });
 
   /* ---------------- zen & fullscreen ---------------- */
   let zenTimer = 0;
@@ -406,7 +488,7 @@
   window.ClockStudio = {
     state, FACES, showFace, setFmt, enterTest, backToLive, setTestHMS, nowMs,
     setSpeed(x) { const ms = nowMsSafe(); if (state.mode !== "test") state.mode = "test"; state.yearLapse = false; state.yearTod = null; state.speed = x; rebase(ms); syncTesterUI(); },
-    setTestDate, setYearLapse,
+    setTestDate, setYearLapse, setSkyMode,
     hms: () => hms(nowMs()),
   };
 

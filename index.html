@@ -109,6 +109,14 @@
             <input id="dateIn" class="mono" type="date" aria-label="Set test date"></label>
           <button id="yearLapseBtn" class="btn small" type="button" aria-pressed="false" title="Advance the date ~20 days per second while holding the time of day">Year Lapse</button>
         </div>
+        <div class="tester-row sky-mode-row">
+          <span class="sky-mode-label">Sky</span>
+          <div id="skySeg" class="seg" role="radiogroup" aria-label="Day or night playback">
+            <button role="radio" data-sky="auto" aria-checked="true">Auto</button>
+            <button role="radio" data-sky="day" aria-checked="false" title="Show only sunlit daytime">Day Only</button>
+            <button role="radio" data-sky="night" aria-checked="false" title="Show only dark-sky night">Night Only</button>
+          </div>
+        </div>
         <div class="presets" id="presets" aria-label="Quick position presets">
           <button class="btn small mono" data-preset="09:15:00">09:15:00</button>
           <button class="btn small mono" data-preset="10:10:30">10:10:30</button>

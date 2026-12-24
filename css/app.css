@@ -664,3 +664,9 @@ body[data-zen="1"] .sd-footer {
   #speedSeg button { min-width: 0; padding: 5px 7px; font-size: 12px; }
   .tester-date-row { flex-wrap: wrap; }
 }
+
+/* Test Time: Auto / Day Only / Night Only */
+.sky-mode-row { gap: 8px; }
+.sky-mode-label { font-size: 12px; font-weight: 700; opacity: .72; letter-spacing: .02em; }
+#skySeg { max-width: 100%; flex-wrap: wrap; }
+#skySeg button { white-space: nowrap; }

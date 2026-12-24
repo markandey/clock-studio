@@ -1920,5 +1920,12 @@
   };
 
   window.CLOCK_FACES.push(sundial);
-  window.SUNDIAL_ASTRO = { computeAstronomy, CONSTELLATIONS, PRESETS };
+  window.SUNDIAL_ASTRO = {
+    computeAstronomy, CONSTELLATIONS, PRESETS,
+    // Solar altitude (deg) at an instant for the sundial's active location.
+    solarAltitude(date, face) {
+      const loc = (face && face.loc) ? face.loc : defaultLocation();
+      return computeAstronomy(date, loc.lat, loc.lon).altDeg;
+    },
+  };
 })();
