@@ -43,6 +43,7 @@
     if (state.mode !== "test") { state.mode = "test"; state.playing = true; }
     rebase(ms == null ? nowMsSafe() : ms);
     syncTesterUI();
+    if (active) renderStep();
   }
   function nowMsSafe() { return state.mode === "live" ? Date.now() : nowMs(); }
   function backToLive() { state.mode = "live"; state.playing = true; syncTesterUI(); }
@@ -106,7 +107,7 @@
 
   /* ---------------- render loop ---------------- */
   const readout = $("readout");
-  function render() {
+  function renderStep() {
     const ms = nowMs();
     const t = timeParts(ms);
     state.current = t;
@@ -125,6 +126,9 @@
     }
     // tester live values
     if (!$("tester").hidden) syncTesterValues(t, ms);
+  }
+  function render() {
+    renderStep();
     requestAnimationFrame(render);
   }
 

@@ -53,6 +53,7 @@
   anchorImg.src = "assets/yoga2/anchor.webp";
 
   let tracksData = null;
+  let tracksListeners = [];
   let assetsStarted = false;
   const blobUrls = Object.create(null);
 
@@ -61,25 +62,39 @@
     assetsStarted = true;
     fetch("assets/yoga2/tracks.json")
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => { if (d) tracksData = d; })
+      .then((d) => {
+        if (d) {
+          tracksData = d;
+          tracksListeners.forEach((fn) => { try { fn(); } catch (e) {} });
+        }
+      })
       .catch(() => {});
 
-    // Defer background blob preloading slightly so the active clip decodes & seeks at full priority first
+    // Background blob preloading of remaining clips after initial paint
     setTimeout(() => {
       let i = 0;
       const next = () => {
         if (i >= ALL_CLIPS.length) return;
         const name = ALL_CLIPS[i++];
-        fetch("assets/yoga2/" + name + ".mp4")
-          .then((r) => (r.ok ? r.arrayBuffer() : null))
-          .then((buf) => {
-            if (buf) blobUrls[name] = URL.createObjectURL(new Blob([buf], { type: "video/mp4" }));
-          })
-          .catch(() => {})
-          .finally(() => setTimeout(next, 50));
+        if (blobUrls[name] || blobInFlight[name]) { setTimeout(next, 10); return; }
+        fetchClipBlob(name).finally(() => setTimeout(next, 50));
       };
       next();
     }, 900);
+  }
+
+  const blobInFlight = Object.create(null);
+  function fetchClipBlob(name) {
+    if (blobUrls[name]) return Promise.resolve(blobUrls[name]);
+    if (blobInFlight[name]) return blobInFlight[name];
+    blobInFlight[name] = fetch("assets/yoga2/" + name + ".mp4")
+      .then((r) => (r.ok ? r.arrayBuffer() : null))
+      .then((buf) => {
+        if (buf) blobUrls[name] = URL.createObjectURL(new Blob([buf], { type: "video/mp4" }));
+        return blobUrls[name] || null;
+      })
+      .catch(() => null);
+    return blobInFlight[name];
   }
 
   function clipSrc(name) {
@@ -234,7 +249,7 @@
     // so her shoulder-height reach meets the center-height 3:00/9:00 clock hands cleanly with zero edge clipping.
     const sectorDeg = track.deg != null ? track.deg : (mAngleNext % 360);
     const horizFactor = Math.abs(Math.sin(sectorDeg * DEG)); // 0 at 12/6, 1 at 3/9
-    const targetZoom = lerp(1.22, 1.58, horizFactor * horizFactor);
+    const targetZoom = track.kfPinned ? 1.18 : lerp(1.22, 1.58, horizFactor * horizFactor);
 
     // Smooth zoom envelope: ramps in 0.38s before wipe, holds steady through draw, eases back to 1.0 by anchor end
     const envIn = easeInOut((tVid - (w0 - 0.38)) / 0.38);
@@ -655,14 +670,24 @@
     const applyPendingSeek = () => {
       if (slot.pendingSeek != null && v.readyState >= 1) {
         const target = clamp(slot.pendingSeek, 0, Math.max(0.01, (v.duration || DEFAULT_DUR) - 0.03));
-        slot.pendingSeek = null;
-        try { v.currentTime = target; } catch (e) {}
+        if (Math.abs(v.currentTime - target) <= 0.04) {
+          if (v.readyState >= 2) slot.pendingSeek = null;
+          return;
+        }
+        if (!v.seeking) {
+          try { v.currentTime = target; } catch (e) {}
+        }
       }
     };
     v.addEventListener("loadedmetadata", applyPendingSeek);
     v.addEventListener("loadeddata", () => { applyPendingSeek(); onSeeked(); });
     v.addEventListener("canplay", () => { applyPendingSeek(); onSeeked(); });
-    v.addEventListener("seeked", onSeeked);
+    v.addEventListener("seeked", () => {
+      if (slot.pendingSeek != null && Math.abs(v.currentTime - slot.pendingSeek) <= 0.06) {
+        slot.pendingSeek = null;
+      }
+      onSeeked();
+    });
     return slot;
   }
 
@@ -698,6 +723,8 @@
       const onFrameReady = () => {
         if (this.lastT && this.canvas) this.renderFrame(this.lastT, this.lastPlan);
       };
+      this.onFrameReady = onFrameReady;
+      tracksListeners.push(onFrameReady);
       this.slots = [createVideoSlot(host, onFrameReady), createVideoSlot(host, onFrameReady)];
       this.activeIdx = 0;
       this.prevIdx = 1;
@@ -738,6 +765,7 @@
 
       let active = this.slots[this.activeIdx];
       if (active.clip !== plan.clip) {
+        try { active.el.pause(); } catch (e) {}
         this.prevIdx = this.activeIdx;
         this.activeIdx = 1 - this.activeIdx;
         active = this.slots[this.activeIdx];
@@ -745,6 +773,13 @@
         active.pendingSeek = plan.tClip;
         active.el.src = clipSrc(plan.clip);
         active.el.load();
+        // Kick Chromium's muted media pipeline so cold/backgrounded slots decode immediately instead of deferring
+        const kp = active.el.play();
+        if (kp && kp.then) {
+          kp.then(() => {
+            if (!this.isLivePace) { try { active.el.pause(); } catch (e) {} }
+          }).catch(() => {});
+        }
         this.xfadeStart = nowWall;
         return; // wait for loadedmetadata/loadeddata of the NEW clip before seeking
       }
@@ -925,6 +960,10 @@
           try { s.el.load(); } catch (e) {}
           if (s.el.parentNode) s.el.parentNode.removeChild(s.el);
         });
+      }
+      if (this.onFrameReady) {
+        tracksListeners = tracksListeners.filter((fn) => fn !== this.onFrameReady);
+        this.onFrameReady = null;
       }
       this.slots = null;
       this.host = null;
