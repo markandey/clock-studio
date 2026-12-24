@@ -9,20 +9,32 @@ os.makedirs(DBG_DIR, exist_ok=True)
 
 SECTORS = [
     ("sector-12", 0),
+    ("sector-12h", 15),
     ("sector-01", 30),
+    ("sector-01h", 45),
     ("sector-02", 60),
+    ("sector-02h", 75),
     ("sector-03", 90),
+    ("sector-03h", 105),
     ("sector-04", 120),
+    ("sector-04h", 135),
     ("sector-05", 150),
+    ("sector-05h", 165),
     ("sector-06", 180),
+    ("sector-06h", 195),
     ("sector-07", 210),
+    ("sector-07h", 225),
     ("sector-08", 240),
+    ("sector-08h", 255),
     ("sector-09", 270),
+    ("sector-09h", 285),
     ("sector-10", 300),
+    ("sector-10h", 315),
     ("sector-11", 330),
+    ("sector-11h", 345),
 ]
 
-KF_PINNED = {f"sector-{i:02d}" for i in range(1, 13)}
+KF_PINNED = {name for name, _ in SECTORS}
 
 anchor_pil = Image.open(os.path.join(ASSET_DIR, "anchor.webp")).convert("RGB").resize((480, 480), Image.Resampling.LANCZOS)
 anchor_bgr = cv2.cvtColor(np.array(anchor_pil), cv2.COLOR_RGB2BGR)

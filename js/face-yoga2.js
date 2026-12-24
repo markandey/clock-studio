@@ -1,8 +1,8 @@
-/* Face 14: Yoga 2 — 12-Sector Video State Graph + Hand-Locked Virtual Ink
-   Real AI-generated 480p studio video clips pinned to a single anchor frame at both ends,
-   playing hardware-accelerated behind frosted glass with dual-video seamless transitions,
-   per-frame blue-rag & marker-hand tracking, position-driven erase/draw, and smooth
-   zoom+pan spatial alignment so her filmed hand meets the clock ink. */
+/* Face 14: Yoga 2 — 24-Sector Static-Camera Video State Graph + Hand-Locked Virtual Ink
+   Real AI-generated 480p studio video clips pinned to a single anchor frame at both ends
+   with 100% locked static camera (zero zoom, zero pan), playing hardware-accelerated behind
+   frosted glass with dual-video seamless transitions, per-frame blue-rag & marker-hand tracking,
+   and position-driven erase/draw across 24 directional sectors (every 15 deg). */
 (function () {
   const R_BEZEL = 482;
   const R_GLASS = 446;
@@ -13,18 +13,30 @@
   const M_LEN = 368;
 
   const SECTOR_CLIPS = [
-    "sector-12", // mins 58..02 (0 deg)
-    "sector-01", // mins 03..07 (30 deg)
-    "sector-02", // mins 08..12 (60 deg)
-    "sector-03", // mins 13..17 (90 deg)
-    "sector-04", // mins 18..22 (120 deg)
-    "sector-05", // mins 23..27 (150 deg)
-    "sector-06", // mins 28..32 (180 deg)
-    "sector-07", // mins 33..37 (210 deg)
-    "sector-08", // mins 38..42 (240 deg)
-    "sector-09", // mins 43..47 (270 deg)
-    "sector-10", // mins 48..52 (300 deg)
-    "sector-11", // mins 53..57 (330 deg)
+    "sector-12",  // 0 deg
+    "sector-12h", // 15 deg
+    "sector-01",  // 30 deg
+    "sector-01h", // 45 deg
+    "sector-02",  // 60 deg
+    "sector-02h", // 75 deg
+    "sector-03",  // 90 deg
+    "sector-03h", // 105 deg
+    "sector-04",  // 120 deg
+    "sector-04h", // 135 deg
+    "sector-05",  // 150 deg
+    "sector-05h", // 165 deg
+    "sector-06",  // 180 deg
+    "sector-06h", // 195 deg
+    "sector-07",  // 210 deg
+    "sector-07h", // 225 deg
+    "sector-08",  // 240 deg
+    "sector-08h", // 255 deg
+    "sector-09",  // 270 deg
+    "sector-09h", // 285 deg
+    "sector-10",  // 300 deg
+    "sector-10h", // 315 deg
+    "sector-11",  // 330 deg
+    "sector-11h", // 345 deg
   ];
   const IDLE_CLIPS = [
     "idle-yoga-1",
@@ -225,12 +237,13 @@
 
   /* ======================== DETERMINISTIC STATE GRAPH PLANNER ======================== */
   function sectorForMinute(m) {
-    // 12 sectors, 5 minutes (30 deg) each -> max +/-15 deg from exact minute hand!
-    const idx = Math.floor(((m + 2.5) % 60) / 5) % 12;
+    // 24 sectors, 15 deg (2.5 minutes) each -> max +/-7.5 deg from exact minute hand!
+    const deg = (((m % 60) + 60) % 60) * 6;
+    const idx = Math.round(deg / 15) % 24;
     return SECTOR_CLIPS[idx] || "sector-12";
   }
 
-  // Compute hand-locked ink state + zoom/pan alignment for a given video timestamp tVid
+  // Compute hand-locked ink state for a given video timestamp tVid (100% static camera: zoom=1.0, pan=0)
   function computeDrawState(plan, tVid) {
     const track = getTrack(plan.clip);
     const [w0, w1] = track.wipe || [0.7, 2.2];
@@ -241,34 +254,9 @@
     let smudge = null;
     let contactTip = null;
     let hourAngle = hAngleCur;
-    let alignTarget = null;
-    let alignHand = null;
-    let alignStrength = 0;
-
-    // Per-sector steady target zoom: horizontal sectors (3/9) zoom slightly closer (1.58x)
-    // so her shoulder-height reach meets the center-height 3:00/9:00 clock hands cleanly with zero edge clipping.
-    const sectorDeg = track.deg != null ? track.deg : (mAngleNext % 360);
-    const horizFactor = Math.abs(Math.sin(sectorDeg * DEG)); // 0 at 12/6, 1 at 3/9
-    const targetZoom = track.kfPinned ? 1.18 : lerp(1.22, 1.58, horizFactor * horizFactor);
-
-    // Smooth zoom envelope: ramps in 0.38s before wipe, holds steady through draw, eases back to 1.0 by anchor end
-    const envIn = easeInOut((tVid - (w0 - 0.38)) / 0.38);
-    const envOut = 1 - easeInOut((tVid - (d1 + 0.04)) / 0.38);
-    const zoomEnv = clamp(Math.min(envIn, envOut), 0, 1);
-    const zoom = lerp(1.0, targetZoom, zoomEnv);
-
-    const hands = sampleTrackHands(track, tVid);
 
     if (tVid < w0) {
       minHand = { angle: mAngleCur, seed: totalMin * 1.37, uStart: 0, uEnd: 1 };
-      // Gentle pre-align toward rag start point
-      const pre = easeInOut((tVid - (w0 - 0.32)) / 0.32);
-      if (pre > 0.01) {
-        const st = computeHandStrokeProgress(track, w0, w1, w0 + 0.01, "rag", mAngleCur);
-        alignTarget = handPoint(mAngleCur, st.tipToCenter ? 0.92 : 0.12, M_LEN, totalMin * 1.37);
-        alignHand = { x: hands.rx, y: hands.ry };
-        alignStrength = pre * 0.85;
-      }
     } else if (tVid <= w1) {
       const st = computeHandStrokeProgress(track, w0, w1, tVid, "rag", mAngleCur);
       const wp = st.prog;
@@ -277,7 +265,6 @@
         ? { angle: mAngleCur, seed: totalMin * 1.37, uStart: 0, uEnd: edgeU }
         : { angle: mAngleCur, seed: totalMin * 1.37, uStart: edgeU, uEnd: 1 };
 
-      const edgePt = handPoint(mAngleCur, edgeU, M_LEN, totalMin * 1.37);
       smudge = {
         angle: mAngleCur,
         seed: totalMin * 1.37,
@@ -286,9 +273,6 @@
         tipToCenter: st.tipToCenter,
         alpha: Math.sin(clamp(wp, 0.05, 0.95) * Math.PI) * 0.92,
       };
-      alignTarget = edgePt;
-      alignHand = { x: hands.rx, y: hands.ry };
-      alignStrength = 1.0;
     } else if (tVid < d0) {
       const gap = Math.max(0.12, d0 - w1);
       const gFrac = clamp((tVid - w1) / gap, 0, 1);
@@ -300,11 +284,6 @@
         tipToCenter: true,
         alpha: (1 - gFrac) * 0.32,
       };
-      // Smoothly transition pan from wipe end toward draw start
-      const startPt = handPoint(mAngleNext, 0.08, M_LEN, (totalMin + 1) * 1.37);
-      alignTarget = startPt;
-      alignHand = { x: hands.mx, y: hands.my };
-      alignStrength = easeInOut(gFrac) * 0.85;
     } else if (tVid <= d1) {
       const st = computeHandStrokeProgress(track, d0, d1, tVid, "marker", mAngleNext);
       const dp = st.prog;
@@ -312,41 +291,9 @@
       hourAngle = lerp(hAngleCur, hAngleNext, dp);
       const tipPt = handPoint(mAngleNext, dp, M_LEN, (totalMin + 1) * 1.37);
       contactTip = { x: tipPt.x, y: tipPt.y, alpha: Math.sin(clamp(dp, 0.04, 0.96) * Math.PI) };
-      alignTarget = tipPt;
-      alignHand = { x: hands.mx, y: hands.my };
-      alignStrength = 1.0;
     } else {
       minHand = { angle: mAngleNext, seed: (totalMin + 1) * 1.37, uStart: 0, uEnd: 1 };
       hourAngle = hAngleNext;
-      // Smoothly release pan back to (0, 0) as she returns to anchor
-      const post = 1 - easeInOut((tVid - d1) / 0.38);
-      if (post > 0.01) {
-        alignTarget = handPoint(mAngleNext, 0.95, M_LEN, (totalMin + 1) * 1.37);
-        alignHand = { x: hands.mx, y: hands.my };
-        alignStrength = post * 0.85;
-      }
-    }
-
-    // Compute safe pan (panX, panY) that brings her filmed hand directly onto alignTarget
-    let panX = 0, panY = 0;
-    if (alignTarget && alignHand && alignStrength > 0.005) {
-      const drawnWH = BASE_WH * zoom;
-      const baseHandX = 500 + (alignHand.x - 0.5) * drawnWH;
-      const baseHandY = 500 + (alignHand.y - 0.5) * drawnWH;
-      const rawPanX = (alignTarget.x - baseHandX) * alignStrength;
-      const rawPanY = (alignTarget.y - baseHandY) * alignStrength;
-
-      // Exact safe margin so video edges can NEVER enter the circular R_GLASS clip
-      const safeMargin = Math.max(0, drawnWH * 0.5 - R_GLASS - 4);
-      const dist = Math.hypot(rawPanX, rawPanY);
-      if (dist > safeMargin && dist > 0.001) {
-        const s = safeMargin / dist;
-        panX = rawPanX * s;
-        panY = rawPanY * s;
-      } else {
-        panX = rawPanX;
-        panY = rawPanY;
-      }
     }
 
     return {
@@ -354,9 +301,9 @@
       minHand,
       smudge,
       contactTip,
-      panX,
-      panY,
-      zoom,
+      panX: 0,
+      panY: 0,
+      zoom: 1.0,
     };
   }
 
