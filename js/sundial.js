@@ -11,6 +11,28 @@
     const t = clamp((x - e0) / (e1 - e0), 0, 1);
     return t * t * (3 - 2 * t);
   };
+  // Quintic smootherstep: zero slope and zero curvature at both ends, so every
+  // day <-> night ramp eases in and out with no visible kink. e0/e1 may descend.
+  const smootherstep = (e0, e1, x) => {
+    const t = clamp((x - e0) / (e1 - e0), 0, 1);
+    return t * t * t * (t * (t * 6 - 15) + 10);
+  };
+  const mix3 = (a, b, t) => [Math.round(lerp(a[0], b[0], t)), Math.round(lerp(a[1], b[1], t)), Math.round(lerp(a[2], b[2], t))];
+  const rgba = (c, a) => "rgba(" + c[0] + "," + c[1] + "," + c[2] + "," + a + ")";
+
+  /* Day <-> night factors, all driven by the real solar altitude over wide twilight arcs. */
+  function twilightFactors(altDeg) {
+    return {
+      sky: smootherstep(10, -12, altDeg),      // plate / sky crossfade, golden hour -> indigo -> dark
+      dayDark: smootherstep(6, -10, altDeg),   // outer solar day dial darkening
+      lume: smootherstep(2, -10, altDeg),      // night sidereal dial lume charge-up
+      stars: smootherstep(1, -11, altDeg),     // stars emerging / washed away
+      uma: smootherstep(1, -8, altDeg),        // brightest stars (Ursa Major) emerge first
+      shadow: smootherstep(-1, 8, altDeg),     // pole shadow softens and fades
+      sun: smootherstep(-1.5, 4, altDeg),      // sun marker warms and fades out
+      golden: smootherstep(-7, -1.5, altDeg) * (1 - smootherstep(3, 11, altDeg)), // warm amber bump around sunset/sunrise
+    };
+  }
   const pad2 = (n) => String(Math.floor(Math.abs(n))).padStart(2, "0");
 
   /* ---------------- Location Presets ---------------- */
@@ -635,28 +657,29 @@
       if (!this.ctx || !this.w) return;
       const astro = computeAstronomy(t.date, this.loc.lat, this.loc.lon);
       this.lastAstro = astro;
-      const mirrorOpen = smoothstep(1.0, -6.0, astro.altDeg);
+      const fx = twilightFactors(astro.altDeg);
+      const alt = astro.altDeg;
 
       const lstH = Math.floor(astro.lstHours);
       const lstM = Math.floor((astro.lstHours - lstH) * 60);
       const solH = Math.floor(astro.solarHours);
       const solM = Math.floor((astro.solarHours - solH) * 60);
       let tele = "";
-      if (mirrorOpen >= 0.85) {
-        tele = "NIGHT MIRROR · Ursa Major · LST " + pad2(lstH) + "h " + pad2(lstM) + "m · Sun " + astro.altDeg.toFixed(1) + "°";
-      } else if (mirrorOpen > 0.05) {
-        tele = "TWILIGHT · Mirror " + Math.round(mirrorOpen * 100) + "% Open · Sun Alt " + astro.altDeg.toFixed(1) + "°";
+      if (alt <= -10) {
+        tele = "NIGHT SKY · Ursa Major · LST " + pad2(lstH) + "h " + pad2(lstM) + "m · Sun " + alt.toFixed(1) + "°";
+      } else if (alt < 0.5) {
+        tele = "TWILIGHT · Sun " + alt.toFixed(1) + "° · LST " + pad2(lstH) + "h " + pad2(lstM) + "m";
       } else {
-        tele = "SOLAR " + pad2(solH) + ":" + pad2(solM) + " · Sun Alt " + astro.altDeg.toFixed(1) + "° · Az " + Math.round(astro.azDeg) + "°";
+        tele = "SOLAR " + pad2(solH) + ":" + pad2(solM) + " · Sun Alt " + alt.toFixed(1) + "° · Az " + Math.round(astro.azDeg) + "°";
       }
       if (this.gpsMsg) tele = this.gpsMsg + " · " + tele;
       if (this.telemetryEl.textContent !== tele) this.telemetryEl.textContent = tele;
 
-      this.draw(t, astro, mirrorOpen);
+      this.draw(t, astro, fx);
       if (this.mapOpen) this.drawWorldMap();
     },
 
-    draw(t, astro, mirrorOpen) {
+    draw(t, astro, fx) {
       const ctx = this.ctx;
       const w = this.w, h = this.h, dpr = this.dpr;
       ctx.save();
@@ -674,8 +697,8 @@
       const sunY = Math.cos(astro.alt) * Math.cos(astro.az);
       const sunZ = Math.sin(astro.alt);
 
-      const dayFactor = smoothstep(-6, 12, astro.altDeg);
-      const goldenFactor = clamp(1 - Math.abs(astro.altDeg - 5) / 14, 0, 1) * smoothstep(-4, 1, astro.altDeg);
+      const dayFactor = 1 - fx.sky;
+      const goldenFactor = fx.golden;
       const currentMonth = t.date.getMonth() + 1; // 1..12
 
       // 1. Clean Dark Background
@@ -692,11 +715,11 @@
       ctx.fill();
 
       // 2. Flat Face-On Circular Sundial Plate (Outer Brass Bezel + Carved Travertine + Decimal 1-12 + 12-Month Rings)
-      this.drawDialPlate(ctx, cam, t, astro, sunX, sunY, dayFactor, goldenFactor, mirrorOpen, currentMonth);
+      this.drawDialPlate(ctx, cam, t, astro, sunX, sunY, dayFactor, goldenFactor, fx, currentMonth);
 
       // 3. Nighttime Plain Dark Mirror + 12-Month Rings + Ursa Minor Time Marker + 11 Faded Constellations + 8-Blade Brass Iris
-      if (mirrorOpen > 0.005) {
-        this.drawNightMirrorAndIris(ctx, cam, t, astro, mirrorOpen, currentMonth, sunX, sunY);
+      if (fx.sky > 0.002) {
+        this.drawNightMirrorAndIris(ctx, cam, t, astro, fx, currentMonth, sunX, sunY);
       }
 
       // 4. Daytime Sleek 3D Cylindrical Brass Pole + Real 3D Shadow
@@ -709,11 +732,13 @@
       ctx.restore();
     },
 
-    drawDialPlate(ctx, cam, t, astro, sunX, sunY, dayFactor, goldenFactor, mirrorOpen, currentMonth) {
+    drawDialPlate(ctx, cam, t, astro, sunX, sunY, dayFactor, goldenFactor, fx, currentMonth) {
       const { cx, cy, R } = cam;
-      // Month numbers inside the plate still fade as the mirror covers them.
-      const numFade = 1 - smoothstep(0.05, 0.68, mirrorOpen);
-      const nightAmt = smoothstep(0.05, 0.85, mirrorOpen);
+      const skyNight = fx.sky;
+      // Daytime month numbers fade as the night sky washes over the plate.
+      const numFade = 1 - skyNight;
+      const dayDark = fx.dayDark;
+      const lume = fx.lume;
 
       // Outer Antique Brushed Brass Bezel
       const bLit = lerp(0.46, 1.0, dayFactor);
@@ -735,7 +760,7 @@
       ctx.arc(cx, cy, R * 0.96, 0, Math.PI * 2);
       ctx.clip();
 
-      if (mirrorOpen < 0.98) {
+      if (skyNight < 0.995) {
         ctx.fillStyle = this.stonePat || "#dfd4be";
         ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
 
@@ -748,9 +773,10 @@
         ctx.fillStyle = lightGrad;
         ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
       }
-      // Smoothly transition outer dial chapter ring to plain deep obsidian at night
-      if (mirrorOpen > 0.02) {
-        ctx.fillStyle = "rgba(7, 8, 12, " + smoothstep(0.05, 0.92, mirrorOpen) + ")";
+      // Day dial darkens smoothly (+6° -> -10°) into deep shadowed bronze/charcoal at night,
+      // staying subtly visible as a physical dark ring.
+      if (dayDark > 0.002) {
+        ctx.fillStyle = "rgba(24, 20, 17, " + (0.9 * dayDark) + ")";
         ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
       }
 
@@ -761,8 +787,8 @@
       ctx.beginPath(); ctx.arc(cx, cy, R * 0.77, 0, Math.PI * 2); ctx.stroke();
 
       // 12-Month Concentric Rings (Daytime: r from 0.19 to 0.74, Ring 1 = Jan .. Ring 12 = Dec, current month highlighted!)
-      if (mirrorOpen < 0.85) {
-        const ringAlpha = 1 - smoothstep(0.1, 0.8, mirrorOpen);
+      if (skyNight < 0.985) {
+        const ringAlpha = 1 - skyNight;
         const rInner = 0.19, rOuter = 0.73;
         const stepR = (rOuter - rInner) / 12;
         for (let m = 1; m <= 12; m++) {
@@ -839,8 +865,8 @@
         const dy = hemi * Math.cos(theta);
 
         // Daytime radial hour line across the dial
-        if (mirrorOpen < 0.85) {
-          const lineA = (1 - smoothstep(0.08, 0.8, mirrorOpen)) * 0.48;
+        if (skyNight < 0.985) {
+          const lineA = (1 - skyNight) * 0.48;
           ctx.strokeStyle = "rgba(82, 64, 38, " + lineA + ")";
           ctx.lineWidth = hr === 12 ? 1.4 : 0.9;
           ctx.beginPath();
@@ -849,10 +875,9 @@
           ctx.stroke();
         }
 
-        // Outer chapter ring tick (subtle in night mode, zero numbers!)
-        ctx.strokeStyle = mirrorOpen > 0.5
-          ? "rgba(180, 152, 98, 0.25)"
-          : ("rgba(88, 68, 38, " + (0.55 * dayFactor + 0.15) + ")");
+        // Outer chapter ring tick: crisp in daylight, muted dark bronze at night
+        const tickC = mix3([88, 68, 38], [112, 90, 58], dayDark);
+        ctx.strokeStyle = rgba(tickC, lerp(0.7, 0.3, dayDark));
         ctx.lineWidth = hr === 12 ? 1.6 : 1.0;
         ctx.beginPath();
         ctx.moveTo(cx + dx * R * 0.942, cy - dy * R * 0.942);
@@ -868,10 +893,10 @@
           ctx.font = "700 " + fs + "px Inter, Georgia, sans-serif";
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          const dr = Math.round(lerp(44, 236, nightAmt));
-          const dg = Math.round(lerp(33, 214, nightAmt));
-          const db = Math.round(lerp(18, 160, nightAmt));
-          ctx.fillStyle = "rgb(" + dr + "," + dg + "," + db + ")";
+          // Day: dark engraved ink on sunlit travertine. Night: muted low-contrast bronze, no glow.
+          const numC = mix3([44, 33, 18], [104, 84, 54], dayDark);
+          ctx.shadowBlur = 0;
+          ctx.fillStyle = rgba(numC, lerp(1, 0.62, dayDark));
           ctx.fillText(String(decNum), nx, ny);
         }
       }
@@ -882,7 +907,7 @@
         ctx.beginPath();
         ctx.arc(cx, cy, R * 0.862, 0, Math.PI * 2);
         ctx.arc(cx, cy, R * 0.776, 0, Math.PI * 2, true);
-        ctx.fillStyle = nightAmt > 0.5 ? "rgba(16, 18, 26, 0.92)" : "rgba(28, 26, 32, 0.88)";
+        ctx.fillStyle = "rgba(" + Math.round(lerp(30, 12, lume)) + ", " + Math.round(lerp(28, 15, lume)) + ", " + Math.round(lerp(34, 20, lume)) + ", 0.92)";
         ctx.fill("evenodd");
         ctx.beginPath();
         ctx.arc(cx, cy, R * 0.862, 0, Math.PI * 2);
@@ -897,12 +922,20 @@
 
         const mid = localClockMidnight(t.date);
         const angMid = pointerAng(computeAstronomy(mid, this.loc.lat, this.loc.lon).lstDeg);
+        // Day: dimmed matte muted ink (~38% contrast, zero glow). Night: Super-LumiNova phosphor glow.
+        const tickMajor = mix3([112, 106, 92], [200, 255, 224], lume);
+        const tickMinor = mix3([92, 88, 80], [168, 255, 202], lume);
+        const numC = mix3([124, 118, 102], [206, 255, 228], lume);
+        const glowPx = lume * Math.max(5, R * 0.034);
+        ctx.save();
         for (let h = 0; h < 24; h++) {
           const angH = angMid - h * SIDEREAL_DEG_PER_HOUR * RAD;
           const pTick0 = starPoint(cx, cy, R * 0.842, angH);
           const pTick1 = starPoint(cx, cy, R * 0.858, angH);
           const major = h % 3 === 0;
-          ctx.strokeStyle = major ? "rgba(236, 206, 140, 0.85)" : "rgba(206, 180, 126, 0.55)";
+          ctx.shadowBlur = glowPx * 0.8;
+          ctx.shadowColor = rgba([168, 255, 202], 1.0 * lume);
+          ctx.strokeStyle = major ? rgba(tickMajor, lerp(0.62, 0.98, lume)) : rgba(tickMinor, lerp(0.5, 0.85, lume));
           ctx.lineWidth = major ? 1.5 : 0.9;
           ctx.beginPath();
           ctx.moveTo(pTick0.x, pTick0.y);
@@ -911,13 +944,16 @@
 
           const pNum = starPoint(cx, cy, R * 0.812, angH);
           const fs = Math.max(8, Math.round(R * 0.048));
-          ctx.font = "700 " + fs + "px Inter, system-ui, sans-serif";
+          ctx.font = (lume > 0.5 ? "700 " : "600 ") + fs + "px Inter, system-ui, sans-serif";
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          ctx.fillStyle = "rgba(240, 214, 150, 0.96)";
+          ctx.shadowBlur = glowPx;
+          ctx.fillStyle = rgba(numC, lerp(0.7, 1, lume));
           const label = h % 12 === 0 ? 12 : h % 12;
           ctx.fillText(String(label), pNum.x, pNum.y);
+          if (lume > 0.35) ctx.fillText(String(label), pNum.x, pNum.y); // second pass deepens the lume core
         }
+        ctx.restore();
       }
 
       ctx.restore(); // end dial clip
@@ -945,8 +981,8 @@
       const tipZ = poleLen * Math.sin(styleAngle);
 
       // 1. Real 3D Cylindrical Pole Shadow (Umbra + Soft Penumbra) projected onto flat dial plate
-      if (astro.altDeg > -0.5) {
-        const shadowStrength = smoothstep(-0.5, 4.5, astro.altDeg) * poleLift;
+      const shadowStrength = smootherstep(-1, 8, astro.altDeg) * poleLift;
+      if (shadowStrength > 0.003 && sunZ > 0.0005) {
         const sTip = projectShadowPt([tipX, tipY, tipZ], sunX, sunY, sunZ);
         const p0 = cam.project(0, 0, 0);
         const p1 = cam.project(sTip[0], sTip[1], 0);
@@ -960,7 +996,7 @@
         ctx.arc(cx, cy, R * 0.95, 0, Math.PI * 2);
         ctx.clip();
 
-        const lowSunSoft = clamp(1 - astro.altDeg / 40, 0.3, 1.0);
+        const lowSunSoft = clamp(1 - astro.altDeg / 40, 0.3, 1.0) + (1 - shadowStrength) * 0.9;
         const baseW = R * 0.022;
         const passes = [
           { tipW: baseW + R * 0.036 * lowSunSoft, alpha: 0.11 * shadowStrength },
@@ -1060,7 +1096,7 @@
 
     drawSunMarker(ctx, cam, astro, goldenFactor) {
       const { cx, cy, R } = cam;
-      const vis = smoothstep(-1.0, 1.2, astro.altDeg);
+      const vis = smootherstep(-1.5, 4, astro.altDeg);
       if (vis <= 0.01) return;
       // Horizontal sun direction: azimuth from north, clockwise. Opposite the shadow.
       const dx = Math.sin(astro.az);
@@ -1068,8 +1104,8 @@
       const rr = R * 0.995;
       const sx = cx + dx * rr;
       const sy = cy - dy * rr;
-      const day = smoothstep(-0.5, 18, astro.altDeg);
-      const amber = clamp(goldenFactor + (1 - day) * 0.85, 0, 1);
+      const day = smootherstep(-1.5, 14, astro.altDeg);
+      const amber = clamp(goldenFactor * 0.8 + (1 - day) * 0.9, 0, 1);
       const cr = 255;
       const cg = Math.round(lerp(168, 214, day) - amber * 18);
       const cb = Math.round(lerp(64, 96, day) - amber * 10);
@@ -1111,26 +1147,47 @@
       ctx.restore();
     },
 
-    drawNightMirrorAndIris(ctx, cam, t, astro, mirrorOpen, currentMonth, sunX, sunY) {
+    drawNightMirrorAndIris(ctx, cam, t, astro, fx, currentMonth, sunX, sunY) {
       const { cx, cy, R } = cam;
       const apertureR = 0.77;
-      const irisOpen = smoothstep(0.12, 0.96, mirrorOpen);
-      const holeR = apertureR * irisOpen;
+      const skyNight = fx.sky;
+      const lume = fx.lume;
 
       ctx.save();
       ctx.beginPath();
       ctx.arc(cx, cy, R * apertureR, 0, Math.PI * 2);
       ctx.clip();
       // Smooth daylight <-> night crossfade instead of a mechanical shutter.
-      ctx.globalAlpha = smoothstep(0.0, 1.0, mirrorOpen);
+      ctx.shadowBlur = 0;
 
-      // 1. Plain Flat Deep Dark Background (zero nebula wash, zero glare)
+      // 1. Plain Flat Deep Dark Background (zero nebula wash, zero glare), washing in over +10° -> -12°
+      ctx.globalAlpha = skyNight;
       ctx.fillStyle = "#06070a";
       ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+      // Indigo dusk tint around -4° .. -8°, settling back to plain dark by -12°
+      const dusk = Math.sin(Math.PI * clamp((skyNight - 0.3) / 0.68, 0, 1));
+      if (dusk > 0.01) {
+        ctx.fillStyle = "rgba(22, 28, 58, " + (0.5 * dusk) + ")";
+        ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+      }
+      // Warm amber sunset / sunrise glow over the dimming plate around +2° .. -3°
+      ctx.globalAlpha = 1;
+      const amberDusk = fx.golden * Math.sin(Math.PI * skyNight);
+      if (amberDusk > 0.01) {
+        const ag = ctx.createRadialGradient(cx, cy, R * 0.05, cx, cy, R * apertureR);
+        ag.addColorStop(0, "rgba(240, 146, 56, " + (0.62 * amberDusk) + ")");
+        ag.addColorStop(1, "rgba(206, 108, 38, " + (0.50 * amberDusk) + ")");
+        ctx.fillStyle = ag;
+        ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+      }
 
       // 2. Same 12-Month Concentric Rings in Night Mode (current month highlighted in subtle gold/amber)
-      const starVis = smoothstep(0.18, 0.82, mirrorOpen);
-      if (starVis > 0.01) {
+      const starVis = fx.stars;          // faint background constellations
+      const umaVis = fx.uma;             // Ursa Major, sightline and arrow emerge first
+      const ringVis = skyNight;          // night month rings follow the sky crossfade
+      const dialVis = Math.max(umaVis, ringVis * 0.8);
+      ctx.shadowBlur = 0;
+      if (skyNight > 0.01 || starVis > 0.01) {
         const rInner = 0.15, rOuter = apertureR * 0.95;
         const stepR = (rOuter - rInner) / 12;
         for (let m = 1; m <= 12; m++) {
@@ -1142,25 +1199,30 @@
           if (isCur) {
             ctx.beginPath();
             ctx.arc(cx, cy, R * rMid, 0, Math.PI * 2);
-            ctx.strokeStyle = "rgba(214, 168, 72, " + (0.16 * starVis) + ")";
+            ctx.strokeStyle = rgba(mix3([214, 168, 72], [150, 240, 190], lume * 0.7), 0.16 * ringVis);
             ctx.lineWidth = R * stepR * 0.92;
             ctx.stroke();
 
             ctx.beginPath();
             ctx.arc(cx, cy, R * rm0, 0, Math.PI * 2);
-            ctx.strokeStyle = "rgba(222, 178, 86, " + (0.58 * starVis) + ")";
+            ctx.shadowBlur = lume * Math.max(2, R * 0.012);
+            ctx.shadowColor = rgba([168, 255, 202], 0.8 * lume);
+            ctx.strokeStyle = rgba(mix3([222, 178, 86], [176, 255, 210], lume), lerp(0.58, 0.85, lume) * ringVis);
             ctx.lineWidth = 1.1;
             ctx.stroke();
 
             ctx.beginPath();
             ctx.arc(cx, cy, R * rm1, 0, Math.PI * 2);
-            ctx.strokeStyle = "rgba(222, 178, 86, " + (0.58 * starVis) + ")";
+            ctx.shadowBlur = lume * Math.max(2, R * 0.012);
+            ctx.shadowColor = rgba([168, 255, 202], 0.8 * lume);
+            ctx.strokeStyle = rgba(mix3([222, 178, 86], [176, 255, 210], lume), lerp(0.58, 0.85, lume) * ringVis);
             ctx.lineWidth = 1.1;
             ctx.stroke();
           } else {
             ctx.beginPath();
             ctx.arc(cx, cy, R * rm1, 0, Math.PI * 2);
-            ctx.strokeStyle = "rgba(180, 188, 204, " + (0.11 * starVis) + ")";
+            ctx.shadowBlur = 0;
+            ctx.strokeStyle = "rgba(180, 188, 204, " + (0.11 * ringVis) + ")";
             ctx.lineWidth = 0.7;
             ctx.stroke();
           }
@@ -1183,6 +1245,7 @@
           };
         };
 
+        ctx.shadowBlur = 0;
         const uma = CONSTELLATIONS.find((c) => c.name === "Ursa Major");
         const umaPts = uma.stars.map(projectStar);
 
@@ -1213,8 +1276,8 @@
           const p1 = starPoint(cx, cy, R * rm1, angM);
           const isCur = m === currentMonth;
           ctx.strokeStyle = isCur
-            ? ("rgba(236, 196, 96, " + (0.95 * starVis) + ")")
-            : ("rgba(206, 176, 112, " + (0.55 * starVis) + ")");
+            ? rgba(mix3([236, 196, 96], [190, 255, 216], lume), lerp(0.95, 1, lume) * ringVis)
+            : ("rgba(206, 176, 112, " + (0.55 * ringVis) + ")");
           ctx.lineWidth = isCur ? 2.0 : 1.2;
           ctx.beginPath();
           ctx.moveTo(p0.x, p0.y);
@@ -1230,7 +1293,7 @@
           const angH = angMid - h * SIDEREAL_DEG_PER_HOUR * RAD;
           const p0 = starPoint(cx, cy, R * (cur0 + stepR * 0.12), angH);
           const p1 = starPoint(cx, cy, R * (cur1 - stepR * 0.12), angH);
-          ctx.strokeStyle = "rgba(232, 190, 92, " + ((h % 3 === 0 ? 0.9 : 0.55) * starVis) + ")";
+          ctx.strokeStyle = rgba(mix3([232, 190, 92], [184, 255, 214], lume), (h % 3 === 0 ? lerp(0.9, 1, lume) : 0.55) * ringVis);
           ctx.lineWidth = h % 3 === 0 ? 1.6 : 1.0;
           ctx.beginPath();
           ctx.moveTo(p0.x, p0.y);
@@ -1238,8 +1301,9 @@
           ctx.stroke();
         }
 
-        // Hero: Ursa Major at true scale, brighter, with Big Dipper lines
-        ctx.strokeStyle = "rgba(236, 232, 220, " + (0.72 * starVis) + ")";
+        // Hero: Ursa Major at true scale, brighter, with Big Dipper lines (crisp, no glow)
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = "rgba(236, 232, 220, " + (0.72 * umaVis) + ")";
         ctx.lineWidth = 1.05;
         ctx.beginPath();
         for (const [i, j] of URSA_MAJOR_LINES) {
@@ -1264,7 +1328,7 @@
         };
         const fwd = hitRim(dubhe.x, dubhe.y, vx, vy);
         const back = hitRim(merak.x, merak.y, -vx, -vy);
-        ctx.strokeStyle = "rgba(232, 198, 112, " + (0.78 * starVis) + ")";
+        ctx.strokeStyle = rgba(mix3([232, 198, 112], [176, 255, 210], lume * 0.8), 0.78 * umaVis);
         ctx.lineWidth = 1.25;
         ctx.beginPath();
         ctx.moveTo(merak.x - vx * back, merak.y - vy * back);
@@ -1278,7 +1342,11 @@
         const px = -ay, py = ax;
         const aLen = Math.max(9, R * 0.055);
         const aWid = aLen * 0.46;
-        ctx.fillStyle = "rgba(242, 204, 112, " + (0.98 * starVis) + ")";
+        // Arrowhead shares the night dial's watch lume: gold by day/dusk, glowing mint at night.
+        ctx.save();
+        ctx.shadowBlur = lume * Math.max(5, R * 0.036);
+        ctx.shadowColor = rgba([168, 255, 202], 0.9 * lume);
+        ctx.fillStyle = rgba(mix3([242, 204, 112], [200, 255, 224], lume), 0.98 * umaVis);
         ctx.beginPath();
         ctx.moveTo(tipX, tipY);
         ctx.lineTo(tipX - ax * aLen + px * aWid, tipY - ay * aLen + py * aWid);
@@ -1286,20 +1354,23 @@
         ctx.lineTo(tipX - ax * aLen - px * aWid, tipY - ay * aLen - py * aWid);
         ctx.closePath();
         ctx.fill();
-        ctx.strokeStyle = "rgba(90, 62, 18, " + (0.7 * starVis) + ")";
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = rgba(mix3([90, 62, 18], [120, 220, 160], lume), 0.7 * umaVis * (1 - 0.6 * lume));
         ctx.lineWidth = 0.7;
         ctx.stroke();
+        ctx.restore();
 
+        ctx.shadowBlur = 0;
         for (const p of umaPts) {
           const dotR = clamp(3.15 - p.mag * 0.28, 1.8, 3.0);
-          ctx.fillStyle = "rgba(255, 250, 238, " + starVis + ")";
+          ctx.fillStyle = "rgba(255, 250, 238, " + umaVis + ")";
           ctx.beginPath();
           ctx.arc(p.x, p.y, dotR, 0, Math.PI * 2);
           ctx.fill();
         }
 
         // Night 12-month ring numbers (1–12) along the bottom meridian; current month highlighted
-        const monthNumA = smoothstep(0.35, 0.9, mirrorOpen);
+        const monthNumA = ringVis;
         if (monthNumA > 0.02) {
           for (let m = 1; m <= 12; m++) {
             const rm0 = rInner + (m - 1) * stepR;
@@ -1335,7 +1406,7 @@
       // Crisp brass bezel lip around mirror aperture
       ctx.beginPath();
       ctx.arc(cx, cy, R * apertureR, 0, Math.PI * 2);
-      ctx.strokeStyle = "rgba(210, 174, 106, " + (0.76 * smoothstep(0.05, 0.5, mirrorOpen)) + ")";
+      ctx.strokeStyle = "rgba(210, 174, 106, " + (0.76 * skyNight) + ")";
       ctx.lineWidth = 2.0;
       ctx.stroke();
     },
