@@ -5,7 +5,7 @@
 //   node tools/verify.mjs --times 10:15:54,10:15:56     only these timestamps
 //   node tools/verify.mjs --live                       verify https://markandey.github.io/clock-studio/
 //   node tools/verify.mjs --mobile                     390x844 layout + horizontal overflow check
-//   options: --url <u>  --face <id> (default frosted-marker)  --concurrency N (default 6)
+//   options: --url <u>  --face <id> (default swiss)  --concurrency N (default 6)
 //            --out <dir> (default verify-out)  --settle MS (default 350)  --dpr N  --no-sheet
 //
 // Asserts zero console errors, zero page errors, zero failed/HTTP>=400 requests (and no horizontal
@@ -22,7 +22,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const LIVE_URL = "https://markandey.github.io/clock-studio/";
 
 const argv = process.argv.slice(2);
-const opt = { live: false, mobile: false, times: null, url: null, face: "frosted-marker", concurrency: 6,
+const opt = { live: false, mobile: false, times: null, url: null, face: "swiss", concurrency: 6,
   out: path.join(ROOT, "verify-out"), settle: 350, dpr: null, sheet: true };
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];

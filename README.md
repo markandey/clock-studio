@@ -1,6 +1,6 @@
 # Clock Studio — Offline Clock PWA
 
-An offline-first clock with **13 distinct faces**, simultaneous **12-hour and 24-hour** display, and a built-in **time-position tester**. No build step, no external CDNs, fonts or images — everything is bundled and precached by a service worker.
+An offline-first clock with **12 distinct faces**, simultaneous **12-hour and 24-hour** display, and a built-in **time-position tester**. No build step, no external CDNs, fonts or images — everything is bundled and precached by a service worker.
 
 **Live:** https://markandey.github.io/clock-studio/
 
@@ -17,7 +17,6 @@ An offline-first clock with **13 distinct faces**, simultaneous **12-hour and 24
 10. Binary BCD — binary-coded decimal dots with toggleable guides
 11. Solar Orbital — 24-hour day/night ring with sun and moon
 12. Neon Cyber — HUD digital clock with seconds progress bar
-13. Real Time Glass — animated figure behind frosted glass wiping and hand-drawing the minute hand with a marker
 
 ## Controls
 - Switch faces: picker button, ‹ › buttons, swipe left/right, ← → keys, number keys

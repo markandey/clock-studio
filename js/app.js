@@ -84,7 +84,6 @@
     document.title = f.name + " — Clock Studio";
     applyTheme(f);
     document.querySelectorAll(".pick").forEach((p, j) => p.setAttribute("aria-current", String(j === i)));
-    syncOutfitPick();
     if (dir) { wrap.animate([{ opacity: 0, transform: "translateX(" + dir * 40 + "px)" }, { opacity: 1, transform: "none" }], { duration: 220, easing: "ease-out" }); }
     render(true);
   }
@@ -154,7 +153,6 @@
     rings: '<svg viewBox="0 0 160 100"><rect width="160" height="100" fill="#070912"/><circle cx="80" cy="50" r="40" fill="none" stroke="#222" stroke-width="6"/><circle cx="80" cy="50" r="30" fill="none" stroke="#222" stroke-width="6"/><circle cx="80" cy="50" r="20" fill="none" stroke="#222" stroke-width="6"/><circle cx="80" cy="50" r="40" fill="none" stroke="#ff8a5c" stroke-width="6" stroke-dasharray="120 260" transform="rotate(-90 80 50)" stroke-linecap="round"/><circle cx="80" cy="50" r="30" fill="none" stroke="#3fb6e0" stroke-width="6" stroke-dasharray="70 200" transform="rotate(-90 80 50)" stroke-linecap="round"/><circle cx="80" cy="50" r="20" fill="none" stroke="#8effb0" stroke-width="6" stroke-dasharray="90 130" transform="rotate(-90 80 50)" stroke-linecap="round"/></svg>',
     binary: '<svg viewBox="0 0 160 100"><rect width="160" height="100" fill="#06080f"/><g>' + binThumb() + '</g></svg>',
     solar: '<svg viewBox="0 0 160 100"><rect width="160" height="100" fill="#05070f"/><circle cx="80" cy="50" r="42" fill="none" stroke="#3d7fd6" stroke-width="7"/><path d="M38 50 A42 42 0 0 0 122 50" fill="none" stroke="#1a1f4a" stroke-width="7"/><circle cx="80" cy="50" r="34" fill="#0b0f1d"/><circle cx="80" cy="8" r="5" fill="#ffd24a"/><circle cx="80" cy="92" r="4" fill="#dfe6f5"/><line x1="80" y1="50" x2="66" y2="34" stroke="#f4f6ff" stroke-width="4"/><line x1="80" y1="50" x2="98" y2="28" stroke="#f4f6ff" stroke-width="3"/></svg>',
-    "frosted-marker": '<svg viewBox="0 0 160 100"><defs><filter id="ftBlur"><feGaussianBlur stdDeviation="2.2"/></filter></defs><rect width="160" height="100" fill="#12151c"/><circle cx="80" cy="50" r="44" fill="#2c323e"/><circle cx="80" cy="50" r="40" fill="#e9e3d8"/><g filter="url(#ftBlur)"><circle cx="80" cy="31" r="7" fill="#3a2822"/><path d="M68 44 C66 56 71 62 72 70 L88 70 C89 62 94 56 92 44 Z" fill="#dda787"/><path d="M72 48 L80 54 L88 48 L86 58 L74 58 Z" fill="#d83e36"/><path d="M71 70 L89 70 L86 80 L74 80 Z" fill="#d83e36"/></g><circle cx="80" cy="50" r="40" fill="rgba(248,250,255,.22)"/><g stroke="#181c24" stroke-linecap="round"><line x1="80" y1="50" x2="64" y2="36" stroke-width="4.5"/><line x1="80" y1="50" x2="104" y2="30" stroke-width="3"/></g><circle cx="104" cy="30" r="3" fill="#111"/><circle cx="80" cy="50" r="2.5" fill="#171b22"/></svg>',
     neon: '<svg viewBox="0 0 160 100"><rect width="160" height="100" fill="#03040a"/><rect x="12" y="18" width="136" height="64" fill="none" stroke="rgba(0,240,255,.5)"/><text x="80" y="60" text-anchor="middle" font-family="Orbitron, sans-serif" font-weight="800" font-size="30" fill="#e8feff" style="filter:drop-shadow(0 0 5px #00e5ff)">21:45</text><g fill="#00e5ff"><rect x="20" y="88" width="8" height="4"/><rect x="31" y="88" width="8" height="4"/><rect x="42" y="88" width="8" height="4"/></g><rect x="53" y="88" width="8" height="4" fill="#ff3fd1"/></svg>',
   };
   function binThumb() {
@@ -322,39 +320,9 @@
   showFace(state.face);
   syncTesterUI();
 
-  /* ---------------- Real Time Glass outfit / model switcher ---------------- */
-  var outfitPick = $("outfitPick");
-  var outfitSel = $("outfitSel");
-  function syncOutfitPick() {
-    if (!outfitPick) return;
-    const on = document.body.dataset.face === "frosted-marker";
-    outfitPick.hidden = !on;
-    const F = window.CLOCK_FACE_FROSTED;
-    if (on && F && F.getOutfit) outfitSel.value = F.getOutfit();
-  }
-  if (outfitSel) {
-    outfitSel.addEventListener("change", () => {
-      const F = window.CLOCK_FACE_FROSTED;
-      if (F && F.setOutfit) F.setOutfit(outfitSel.value).then((id) => { if (id) outfitSel.value = id; });
-    });
-    // keep the <select> from being swallowed by swipe-to-change-face / tap-to-zen gestures
-    outfitPick.addEventListener("pointerdown", (e) => e.stopPropagation());
-    window.addEventListener("clockstudio:outfit", (e) => { if (e.detail && e.detail.outfit) outfitSel.value = e.detail.outfit; });
-    try { const v = localStorage.getItem("clockStudio.frostedOutfit"); if (v && outfitSel.querySelector('option[value="' + v + '"]')) outfitSel.value = v; } catch (e) {}
-  }
-  syncOutfitPick();
-
   // expose for testing
   window.ClockStudio = {
     state, FACES, showFace, setFmt, enterTest, backToLive, setTestHMS, nowMs,
-    setFrostedOutfit(id) {
-      const F = window.CLOCK_FACE_FROSTED;
-      return F && F.setOutfit ? F.setOutfit(id) : Promise.resolve(null);
-    },
-    getFrostedOutfit() {
-      const F = window.CLOCK_FACE_FROSTED;
-      return F && F.getOutfit ? F.getOutfit() : null;
-    },
     setSpeed(x) { const ms = nowMsSafe(); if (state.mode !== "test") state.mode = "test"; state.speed = x; rebase(ms); syncTesterUI(); },
     hms: () => hms(nowMs()),
   };
