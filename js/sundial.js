@@ -706,8 +706,9 @@
 
     drawDialPlate(ctx, cam, t, astro, sunX, sunY, dayFactor, goldenFactor, mirrorOpen, currentMonth) {
       const { cx, cy, R } = cam;
-      // Numbers fade out completely in night mode
+      // Month numbers inside the plate still fade as the mirror covers them.
       const numFade = 1 - smoothstep(0.05, 0.68, mirrorOpen);
+      const nightAmt = smoothstep(0.05, 0.85, mirrorOpen);
 
       // Outer Antique Brushed Brass Bezel
       const bLit = lerp(0.46, 1.0, dayFactor);
@@ -849,49 +850,67 @@
           : ("rgba(88, 68, 38, " + (0.55 * dayFactor + 0.15) + ")");
         ctx.lineWidth = hr === 12 ? 1.6 : 1.0;
         ctx.beginPath();
-        ctx.moveTo(cx + dx * R * 0.91, cy - dy * R * 0.91);
-        ctx.lineTo(cx + dx * R * 0.955, cy - dy * R * 0.955);
+        ctx.moveTo(cx + dx * R * 0.942, cy - dy * R * 0.942);
+        ctx.lineTo(cx + dx * R * 0.958, cy - dy * R * 0.958);
         ctx.stroke();
 
-        // Decimal hour number (1..12) — ONLY in daytime (completely hidden in night mode!)
-        if (numFade > 0.02) {
+        // Daytime solar hour numerals — always visible on the outer chapter ring
+        {
           const decNum = hr === 12 ? 12 : (hr > 12 ? hr - 12 : hr);
-          const nx = cx + dx * R * 0.845;
-          const ny = cy - dy * R * 0.845;
-          const fs = Math.max(10, Math.round(R * 0.078));
+          const nx = cx + dx * R * 0.912;
+          const ny = cy - dy * R * 0.912;
+          const fs = Math.max(9, Math.round(R * 0.062));
           ctx.font = "700 " + fs + "px Inter, Georgia, sans-serif";
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          ctx.fillStyle = "rgba(44, 33, 18, " + (0.92 * numFade) + ")";
+          const dr = Math.round(lerp(44, 236, nightAmt));
+          const dg = Math.round(lerp(33, 214, nightAmt));
+          const db = Math.round(lerp(18, 160, nightAmt));
+          ctx.fillStyle = "rgb(" + dr + "," + dg + "," + db + ")";
           ctx.fillText(String(decNum), nx, ny);
         }
       }
 
-      // Night bezel: nocturnal hour numerals rotated by the current date's sidereal offset,
-      // increasing counter-clockwise so Ursa Major's pointers read the night hour.
-      const nightNumA = smoothstep(0.22, 0.78, mirrorOpen);
-      if (nightNumA > 0.02) {
+      // Night sidereal hour dial — always visible on its own dark concentric ring,
+      // inside the fixed daytime solar hour ring, rotating with the date's sidereal offset.
+      {
+        ctx.beginPath();
+        ctx.arc(cx, cy, R * 0.862, 0, Math.PI * 2);
+        ctx.arc(cx, cy, R * 0.776, 0, Math.PI * 2, true);
+        ctx.fillStyle = nightAmt > 0.5 ? "rgba(16, 18, 26, 0.92)" : "rgba(28, 26, 32, 0.88)";
+        ctx.fill("evenodd");
+        ctx.beginPath();
+        ctx.arc(cx, cy, R * 0.862, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(196, 160, 92, 0.55)";
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(cx, cy, R * 0.776, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(196, 160, 92, 0.45)";
+        ctx.lineWidth = 1.0;
+        ctx.stroke();
+
         const mid = localMidnight(t.date);
         const lstMid = computeAstronomy(mid, this.loc.lat, this.loc.lon).lstDeg;
         const betaMid = pointerCcwDeg(lstMid);
         for (let h = 0; h < 24; h++) {
           const beta = betaMid + h * 15;
-          const pTick0 = ccwPoint(cx, cy, R * 0.905, beta);
-          const pTick1 = ccwPoint(cx, cy, R * 0.945, beta);
+          const pTick0 = ccwPoint(cx, cy, R * 0.842, beta);
+          const pTick1 = ccwPoint(cx, cy, R * 0.858, beta);
           const major = h % 3 === 0;
-          ctx.strokeStyle = major ? ("rgba(226, 198, 138, " + (0.78 * nightNumA) + ")") : ("rgba(196, 172, 122, " + (0.48 * nightNumA) + ")");
-          ctx.lineWidth = major ? 1.7 : 1.0;
+          ctx.strokeStyle = major ? "rgba(236, 206, 140, 0.85)" : "rgba(206, 180, 126, 0.55)";
+          ctx.lineWidth = major ? 1.5 : 0.9;
           ctx.beginPath();
           ctx.moveTo(pTick0.x, pTick0.y);
           ctx.lineTo(pTick1.x, pTick1.y);
           ctx.stroke();
 
-          const pNum = ccwPoint(cx, cy, R * 0.845, beta);
-          const fs = Math.max(11, Math.round(R * 0.078));
+          const pNum = ccwPoint(cx, cy, R * 0.812, beta);
+          const fs = Math.max(8, Math.round(R * 0.048));
           ctx.font = "700 " + fs + "px Inter, system-ui, sans-serif";
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          ctx.fillStyle = "rgba(226, 198, 138, " + (0.94 * nightNumA) + ")";
+          ctx.fillStyle = "rgba(240, 214, 150, 0.96)";
           const label = h % 12 === 0 ? 12 : h % 12;
           ctx.fillText(String(label), pNum.x, pNum.y);
         }
@@ -1184,11 +1203,30 @@
         };
         const fwd = hitRim(dubhe.x, dubhe.y, vx, vy);
         const back = hitRim(merak.x, merak.y, -vx, -vy);
-        ctx.strokeStyle = "rgba(226, 198, 138, " + (0.42 * starVis) + ")";
-        ctx.lineWidth = 0.9;
+        ctx.strokeStyle = "rgba(232, 198, 112, " + (0.78 * starVis) + ")";
+        ctx.lineWidth = 1.25;
         ctx.beginPath();
         ctx.moveTo(merak.x - vx * back, merak.y - vy * back);
         ctx.lineTo(dubhe.x + vx * fwd, dubhe.y + vy * fwd);
+        ctx.stroke();
+
+        // Sharp antique-gold arrowhead on the Ursa Major side, pointing outward at the night hour
+        const tipX = merak.x - vx * back;
+        const tipY = merak.y - vy * back;
+        const ax = -vx, ay = -vy;
+        const px = -ay, py = ax;
+        const aLen = Math.max(9, R * 0.055);
+        const aWid = aLen * 0.46;
+        ctx.fillStyle = "rgba(242, 204, 112, " + (0.98 * starVis) + ")";
+        ctx.beginPath();
+        ctx.moveTo(tipX, tipY);
+        ctx.lineTo(tipX - ax * aLen + px * aWid, tipY - ay * aLen + py * aWid);
+        ctx.lineTo(tipX - ax * aLen * 0.72, tipY - ay * aLen * 0.72);
+        ctx.lineTo(tipX - ax * aLen - px * aWid, tipY - ay * aLen - py * aWid);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = "rgba(90, 62, 18, " + (0.7 * starVis) + ")";
+        ctx.lineWidth = 0.7;
         ctx.stroke();
 
         for (const p of umaPts) {
