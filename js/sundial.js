@@ -241,20 +241,24 @@
     },
   ];
 
-  /* Ursa Minor stylized Little Dipper coordinates in normalized local frame:
-     +Y = pointer direction (tail tip Polaris at (0, 1.0)), bowl near center/slightly behind.
-     Indices: 0:Polaris (tip), 1:Yildun, 2:Eps UMi, 3:Zeta UMi (bowl join), 4:Kochab, 5:Pherkad, 6:Eta UMi
-  */
-  const URSA_MINOR_HAND = [
-    { name: "Polaris",  x:  0.00, y:  0.96, mag: 1.98 },
-    { name: "Yildun",   x: -0.05, y:  0.71, mag: 4.35 },
-    { name: "Eps UMi",  x: -0.03, y:  0.46, mag: 4.21 },
-    { name: "Zeta UMi", x:  0.05, y:  0.22, mag: 4.29 },
-    { name: "Kochab",   x:  0.23, y: -0.04, mag: 2.08 },
-    { name: "Pherkad",  x:  0.06, y: -0.18, mag: 3.05 },
-    { name: "Eta UMi",  x: -0.09, y:  0.03, mag: 4.95 },
-  ];
-  const URSA_MINOR_LINES = [[0,1],[1,2],[2,3],[3,4],[4,5],[5,6],[6,3]];
+  const URSA_MAJOR_LINES = [[0, 1], [1, 2], [2, 3], [3, 0], [3, 4], [4, 5], [5, 6]];
+  const DUBHE_RA_DEG = 11.062 * 15;
+
+  // Counter-clockwise angle from the top of the screen for a star at J2000 RA.
+  // Projection ang = ra - lst puts the star at screen (sin(ang), cos(ang)) with +y downward,
+  // so the CCW-from-top angle is lst - ra. As LST advances, this angle increases (stars move CCW).
+  function pointerCcwDeg(lstDeg) {
+    return mod(lstDeg - DUBHE_RA_DEG, 360);
+  }
+  function localMidnight(date) {
+    const d = new Date(date.getTime());
+    d.setHours(0, 0, 0, 0);
+    return d;
+  }
+  function ccwPoint(cx, cy, r, betaDeg) {
+    const b = betaDeg * RAD;
+    return { x: cx - Math.sin(b) * r, y: cy - Math.cos(b) * r };
+  }
 
   /* ---------------- Simplified Offline World Continents (lon, lat polygons) ---------------- */
   const CONTINENTS = [
@@ -635,7 +639,7 @@
       const solM = Math.floor((astro.solarHours - solH) * 60);
       let tele = "";
       if (mirrorOpen >= 0.85) {
-        tele = "NIGHT MIRROR · Ursa Minor · LST " + pad2(lstH) + "h " + pad2(lstM) + "m · Sun " + astro.altDeg.toFixed(1) + "°";
+        tele = "NIGHT MIRROR · Ursa Major · LST " + pad2(lstH) + "h " + pad2(lstM) + "m · Sun " + astro.altDeg.toFixed(1) + "°";
       } else if (mirrorOpen > 0.05) {
         tele = "TWILIGHT · Mirror " + Math.round(mirrorOpen * 100) + "% Open · Sun Alt " + astro.altDeg.toFixed(1) + "°";
       } else {
@@ -684,7 +688,7 @@
       ctx.fill();
 
       // 2. Flat Face-On Circular Sundial Plate (Outer Brass Bezel + Carved Travertine + Decimal 1-12 + 12-Month Rings)
-      this.drawDialPlate(ctx, cam, astro, sunX, sunY, dayFactor, goldenFactor, mirrorOpen, currentMonth);
+      this.drawDialPlate(ctx, cam, t, astro, sunX, sunY, dayFactor, goldenFactor, mirrorOpen, currentMonth);
 
       // 3. Nighttime Plain Dark Mirror + 12-Month Rings + Ursa Minor Time Marker + 11 Faded Constellations + 8-Blade Brass Iris
       if (mirrorOpen > 0.005) {
@@ -700,7 +704,7 @@
       ctx.restore();
     },
 
-    drawDialPlate(ctx, cam, astro, sunX, sunY, dayFactor, goldenFactor, mirrorOpen, currentMonth) {
+    drawDialPlate(ctx, cam, t, astro, sunX, sunY, dayFactor, goldenFactor, mirrorOpen, currentMonth) {
       const { cx, cy, R } = cam;
       // Numbers fade out completely in night mode
       const numFade = 1 - smoothstep(0.05, 0.68, mirrorOpen);
@@ -863,27 +867,33 @@
         }
       }
 
-      // Night bezel: short rim ticks + clean decimal 1–12 clock numerals aligned with Ursa Minor's tail
+      // Night bezel: nocturnal hour numerals rotated by the current date's sidereal offset,
+      // increasing counter-clockwise so Ursa Major's pointers read the night hour.
       const nightNumA = smoothstep(0.22, 0.78, mirrorOpen);
       if (nightNumA > 0.02) {
-        for (let i = 0; i < 12; i++) {
-          const a = (i * 30) * RAD;
-          const sx = Math.sin(a), sy = Math.cos(a);
-          const major = i % 3 === 0;
-          ctx.strokeStyle = major ? ("rgba(226, 198, 138, " + (0.72 * nightNumA) + ")") : ("rgba(196, 172, 122, " + (0.42 * nightNumA) + ")");
+        const mid = localMidnight(t.date);
+        const lstMid = computeAstronomy(mid, this.loc.lat, this.loc.lon).lstDeg;
+        const betaMid = pointerCcwDeg(lstMid);
+        for (let h = 0; h < 24; h++) {
+          const beta = betaMid + h * 15;
+          const pTick0 = ccwPoint(cx, cy, R * 0.905, beta);
+          const pTick1 = ccwPoint(cx, cy, R * 0.945, beta);
+          const major = h % 3 === 0;
+          ctx.strokeStyle = major ? ("rgba(226, 198, 138, " + (0.78 * nightNumA) + ")") : ("rgba(196, 172, 122, " + (0.48 * nightNumA) + ")");
           ctx.lineWidth = major ? 1.7 : 1.0;
           ctx.beginPath();
-          ctx.moveTo(cx + sx * R * 0.905, cy - sy * R * 0.905);
-          ctx.lineTo(cx + sx * R * 0.945, cy - sy * R * 0.945);
+          ctx.moveTo(pTick0.x, pTick0.y);
+          ctx.lineTo(pTick1.x, pTick1.y);
           ctx.stroke();
 
-          const decNum = i === 0 ? 12 : i;
-          const fs = Math.max(11, Math.round(R * 0.082));
+          const pNum = ccwPoint(cx, cy, R * 0.845, beta);
+          const fs = Math.max(11, Math.round(R * 0.078));
           ctx.font = "700 " + fs + "px Inter, system-ui, sans-serif";
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          ctx.fillStyle = "rgba(226, 198, 138, " + (0.92 * nightNumA) + ")";
-          ctx.fillText(String(decNum), cx + sx * R * 0.845, cy - sy * R * 0.845);
+          ctx.fillStyle = "rgba(226, 198, 138, " + (0.94 * nightNumA) + ")";
+          const label = h % 12 === 0 ? 12 : h % 12;
+          ctx.fillText(String(label), pNum.x, pNum.y);
         }
       }
 
@@ -1077,75 +1087,113 @@
           }
         }
 
-        // 3. Other 11 Northern Hemisphere Constellations as Subtle Faded Crisp Point Dots (NO glare, NO labels)
+        // 3. One rigid sidereal sky: all 12 constellations share the same J2000 polar projection.
         const lstDeg = astro.lstDeg;
         const maxStarR = R * apertureR * 0.93;
-        for (const c of CONSTELLATIONS) {
-          if (c.name === "Ursa Minor") continue;
-          for (const st of c.stars) {
-            const raDeg = st[1] * 15;
-            const decDeg = st[2];
-            const mag = st[3];
-            const rNorm = clamp((90 - decDeg) / 104, 0, 0.98);
-            const ang = (raDeg - lstDeg) * RAD;
-            const sx = cx + rNorm * maxStarR * Math.sin(ang);
-            const sy = cy + rNorm * maxStarR * Math.cos(ang);
-            const dotR = clamp(1.65 - mag * 0.16, 0.85, 1.75);
-            const op = starVis * clamp(0.36 - mag * 0.035, 0.18, 0.36);
+        const projectStar = (st) => {
+          const raDeg = st[1] * 15;
+          const decDeg = st[2];
+          const rNorm = clamp((90 - decDeg) / 104, 0, 0.98);
+          const ang = (raDeg - lstDeg) * RAD;
+          return {
+            name: st[0],
+            x: cx + rNorm * maxStarR * Math.sin(ang),
+            y: cy + rNorm * maxStarR * Math.cos(ang),
+            mag: st[3],
+            rNorm,
+          };
+        };
 
+        const uma = CONSTELLATIONS.find((c) => c.name === "Ursa Major");
+        const umaPts = uma.stars.map(projectStar);
+
+        // Faded crisp point dots for the other 11 constellations (no lines, no labels, no glare)
+        for (const c of CONSTELLATIONS) {
+          if (c.name === "Ursa Major") continue;
+          for (const st of c.stars) {
+            const p = projectStar(st);
+            const dotR = clamp(1.65 - p.mag * 0.16, 0.85, 1.75);
+            const op = starVis * clamp(0.36 - p.mag * 0.035, 0.18, 0.36);
             ctx.fillStyle = "rgba(195, 204, 218, " + op + ")";
             ctx.beginPath();
-            ctx.arc(sx, sy, dotR, 0, Math.PI * 2);
+            ctx.arc(p.x, p.y, dotR, 0, Math.PI * 2);
             ctx.fill();
           }
         }
 
-        // 4. Hero Constellation: Ursa Minor — Crisp Point Dots (NO glare) with Tail Acting as Time Marker
-        const timeHours = (t.h % 12) + t.m / 60 + t.s / 3600 + t.ms / 3600000;
-        const timeAngle = timeHours * 30 * RAD; // clockwise from 12 o'clock (top)
-        const cosT = Math.cos(timeAngle), sinT = Math.sin(timeAngle);
-        const handScale = R * apertureR * 0.86;
+        // Seasonal midnight markers on each month ring, shifted by the true sidereal position
+        // of Dubhe at local midnight for that month.
+        const year = t.date.getFullYear();
+        for (let m = 1; m <= 12; m++) {
+          const rm0 = rInner + (m - 1) * stepR;
+          const rm1 = rInner + m * stepR;
+          const sample = m === currentMonth ? localMidnight(t.date) : new Date(year, m - 1, 15, 0, 0, 0, 0);
+          const beta = pointerCcwDeg(computeAstronomy(sample, this.loc.lat, this.loc.lon).lstDeg);
+          const p0 = ccwPoint(cx, cy, R * rm0, beta);
+          const p1 = ccwPoint(cx, cy, R * rm1, beta);
+          const isCur = m === currentMonth;
+          ctx.strokeStyle = isCur
+            ? ("rgba(236, 196, 96, " + (0.95 * starVis) + ")")
+            : ("rgba(206, 176, 112, " + (0.55 * starVis) + ")");
+          ctx.lineWidth = isCur ? 2.0 : 1.2;
+          ctx.beginPath();
+          ctx.moveTo(p0.x, p0.y);
+          ctx.lineTo(p1.x, p1.y);
+          ctx.stroke();
+        }
 
-        const umPts = URSA_MINOR_HAND.map((s) => {
-          // Rotate local (x, y) where +y points along timeAngle (clockwise from top)
-          const rx = s.x * cosT + s.y * sinT;
-          const ry = -s.x * sinT + s.y * cosT;
-          return {
-            x: cx + rx * handScale,
-            y: cy - ry * handScale,
-            mag: s.mag,
-          };
-        });
+        // Hour ticks on the highlighted current-month ring, aligned with the outer nocturnal numerals
+        const betaMid = pointerCcwDeg(computeAstronomy(localMidnight(t.date), this.loc.lat, this.loc.lon).lstDeg);
+        const cur0 = rInner + (currentMonth - 1) * stepR;
+        const cur1 = rInner + currentMonth * stepR;
+        for (let h = 0; h < 24; h++) {
+          const beta = betaMid + h * 15;
+          const p0 = ccwPoint(cx, cy, R * (cur0 + stepR * 0.12), beta);
+          const p1 = ccwPoint(cx, cy, R * (cur1 - stepR * 0.12), beta);
+          ctx.strokeStyle = "rgba(232, 190, 92, " + ((h % 3 === 0 ? 0.9 : 0.55) * starVis) + ")";
+          ctx.lineWidth = h % 3 === 0 ? 1.6 : 1.0;
+          ctx.beginPath();
+          ctx.moveTo(p0.x, p0.y);
+          ctx.lineTo(p1.x, p1.y);
+          ctx.stroke();
+        }
 
-        // Subtle crisp pointer tick on the mirror rim aligned with Ursa Minor's tail tip
-        const tipX = cx + Math.sin(timeAngle) * R * apertureR * 0.92;
-        const tipY = cy - Math.cos(timeAngle) * R * apertureR * 0.92;
-        const tipOutX = cx + Math.sin(timeAngle) * R * apertureR * 0.985;
-        const tipOutY = cy - Math.cos(timeAngle) * R * apertureR * 0.985;
-        ctx.strokeStyle = "rgba(232, 196, 118, " + (0.78 * starVis) + ")";
-        ctx.lineWidth = 1.6;
+        // Hero: Ursa Major at true scale, brighter, with Big Dipper lines
+        ctx.strokeStyle = "rgba(236, 232, 220, " + (0.72 * starVis) + ")";
+        ctx.lineWidth = 1.05;
         ctx.beginPath();
-        ctx.moveTo(tipX, tipY);
-        ctx.lineTo(tipOutX, tipOutY);
-        ctx.stroke();
-
-        // Delicate thin line connecting Ursa Minor's 7 stars
-        ctx.strokeStyle = "rgba(220, 224, 234, " + (0.38 * starVis) + ")";
-        ctx.lineWidth = 0.95;
-        ctx.beginPath();
-        for (const [a, b] of URSA_MINOR_LINES) {
-          ctx.moveTo(umPts[a].x, umPts[a].y);
-          ctx.lineTo(umPts[b].x, umPts[b].y);
+        for (const [i, j] of URSA_MAJOR_LINES) {
+          ctx.moveTo(umaPts[i].x, umaPts[i].y);
+          ctx.lineTo(umaPts[j].x, umaPts[j].y);
         }
         ctx.stroke();
 
-        // Crisp no-glare point dots for Ursa Minor's 7 stars (Polaris at tail tip is cleanest & sharpest)
-        for (let i = 0; i < umPts.length; i++) {
-          const p = umPts[i];
-          const dotR = i === 0 ? 2.8 : clamp(2.5 - p.mag * 0.22, 1.4, 2.4);
-          ctx.fillStyle = i === 0
-            ? ("rgba(255, 246, 224, " + starVis + ")")
-            : ("rgba(244, 246, 252, " + (starVis * 0.96) + ")");
+        // Subtle sightline from Merak through Dubhe toward the pole and onward to the opposite rim
+        const merak = umaPts[1], dubhe = umaPts[0];
+        let vx = dubhe.x - merak.x, vy = dubhe.y - merak.y;
+        const vlen = Math.hypot(vx, vy) || 1;
+        vx /= vlen; vy /= vlen;
+        // Extend forward from Dubhe through the pole to the rim, and a short tail behind Merak
+        const rim = R * apertureR * 0.96;
+        const hitRim = (ox, oy, dx, dy) => {
+          const fx = ox - cx, fy = oy - cy;
+          const bq = fx * dx + fy * dy;
+          const cq = fx * fx + fy * fy - rim * rim;
+          const disc = Math.max(0, bq * bq - cq);
+          return -bq + Math.sqrt(disc);
+        };
+        const fwd = hitRim(dubhe.x, dubhe.y, vx, vy);
+        const back = hitRim(merak.x, merak.y, -vx, -vy);
+        ctx.strokeStyle = "rgba(226, 198, 138, " + (0.42 * starVis) + ")";
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        ctx.moveTo(merak.x - vx * back, merak.y - vy * back);
+        ctx.lineTo(dubhe.x + vx * fwd, dubhe.y + vy * fwd);
+        ctx.stroke();
+
+        for (const p of umaPts) {
+          const dotR = clamp(3.15 - p.mag * 0.28, 1.8, 3.0);
+          ctx.fillStyle = "rgba(255, 250, 238, " + starVis + ")";
           ctx.beginPath();
           ctx.arc(p.x, p.y, dotR, 0, Math.PI * 2);
           ctx.fill();
