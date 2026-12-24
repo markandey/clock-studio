@@ -300,6 +300,74 @@ def find_marker_hand(bgr, fg_diff, rag_xy, deg, prev_pt=None, is_draw_phase=Fals
     my = float(np.median(ys[top_idx])) / 480.0
     return (mx, my, min(1.0, len(xs) / 220.0))
 
+
+def detect_body_anchors(bgr):
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    b = bgr[:, :, 0].astype(np.int16)
+    g = bgr[:, :, 1].astype(np.int16)
+    r = bgr[:, :, 2].astype(np.int16)
+
+    coral = (
+        ((hsv[:, :, 0] <= 11) | (hsv[:, :, 0] >= 166)) &
+        (hsv[:, :, 1] >= 110) & (hsv[:, :, 2] >= 80) &
+        ((r - g) >= 52) & ((r - b) >= 52)
+    ).astype(np.uint8) * 255
+    coral = cv2.morphologyEx(coral, cv2.MORPH_OPEN, KERNEL_5)
+    coral = cv2.morphologyEx(coral, cv2.MORPH_CLOSE, KERNEL_5)
+
+    num, labels, stats, centroids = cv2.connectedComponentsWithStats(coral, connectivity=8)
+    clean = np.zeros_like(coral)
+    comps = []
+    for i in range(1, num):
+        area = int(stats[i, cv2.CC_STAT_AREA])
+        if area >= 420:
+            clean[labels == i] = 255
+            comps.append((float(centroids[i][1]), float(centroids[i][0]), area, i))
+    ys, xs = np.where(clean > 0)
+    if len(xs) < 60:
+        return (0.53, 0.25, 0.41, 0.25, 0.47, 0.14, 0.47, 0.40)
+
+    tx = float(np.median(xs)) / 480.0
+    ty = float(np.median(ys)) / 480.0
+
+    comps.sort(key=lambda c: c[0])
+    if len(comps) >= 2 and comps[0][0] < comps[1][0] - 18:
+        bra_mask = (labels == comps[0][3])
+        bys, bxs = np.where(bra_mask)
+    else:
+        y_min = float(np.percentile(ys, 2))
+        y_max = float(np.percentile(ys, 98))
+        bra_cut = y_min + (y_max - y_min) * 0.42
+        m = ys <= bra_cut
+        bxs, bys = xs[m], ys[m]
+
+    bra_cx = float(np.median(bxs))
+    bra_top = float(np.percentile(bys, 8))
+    bra_x_lo = float(np.percentile(bxs, 4))
+    bra_x_hi = float(np.percentile(bxs, 96))
+    bra_w = max(24.0, bra_x_hi - bra_x_lo)
+
+    rsx = (bra_x_lo - max(3.0, min(10.0, bra_w * 0.08))) / 480.0
+    lsx = (bra_x_hi + max(3.0, min(10.0, bra_w * 0.08))) / 480.0
+    sh_y = (bra_top + 4.0) / 480.0
+
+    dark_hair = (
+        (gray < 82) & (hsv[:, :, 1] < 120) &
+        (np.abs(W_IDX - bra_cx) < 70.0) &
+        (H_IDX < bra_top - 4.0) &
+        (H_IDX > max(0.0, bra_top - 115.0))
+    )
+    hys, hxs = np.where(dark_hair)
+    if len(hxs) > 40:
+        hx = float(np.median(hxs)) / 480.0
+        hy = (float(np.median(hys)) + 10.0) / 480.0
+    else:
+        hx = bra_cx / 480.0
+        hy = max(0.08, sh_y - 0.10)
+
+    return (lsx, sh_y, rsx, sh_y, hx, hy, tx, ty)
+
 def smooth_series(arr, win=5):
     n = len(arr)
     out = np.copy(arr)
@@ -328,6 +396,7 @@ for name, deg in SECTORS:
     times = []
     rxs, rys = [], []
     mxs, mys = [], []
+    lsxs, lsys, rsxs, rsys, hxs, hys, txs, tys = [], [], [], [], [], [], [], []
     prev_rag_px = (REST_RX * 480.0, REST_RY * 480.0)
     prev_m = (REST_MX, REST_MY)
 
@@ -358,6 +427,9 @@ for name, deg in SECTORS:
         times.append(t)
         rxs.append(rx); rys.append(ry)
         mxs.append(mx); mys.append(my)
+        lsx, lsy, rsx, rsy, hx, hy, tx, ty = detect_body_anchors(frame)
+        lsxs.append(lsx); lsys.append(lsy); rsxs.append(rsx); rsys.append(rsy)
+        hxs.append(hx); hys.append(hy); txs.append(tx); tys.append(ty)
 
     cap.release()
 
@@ -366,6 +438,14 @@ for name, deg in SECTORS:
     rys = smooth_series(np.array(rys), 5)
     mxs = smooth_series(np.array(mxs), 5)
     mys = smooth_series(np.array(mys), 5)
+    lsxs = smooth_series(np.array(lsxs), 7)
+    lsys = smooth_series(np.array(lsys), 7)
+    rsxs = smooth_series(np.array(rsxs), 7)
+    rsys = smooth_series(np.array(rsys), 7)
+    hxs = smooth_series(np.array(hxs), 7)
+    hys = smooth_series(np.array(hys), 7)
+    txs = smooth_series(np.array(txs), 7)
+    tys = smooth_series(np.array(tys), 7)
 
     rad = math.radians(deg - 90.0)
     vx, vy = math.cos(rad), math.sin(rad)
@@ -454,6 +534,14 @@ for name, deg in SECTORS:
             round(float(rys[i]), 4),
             round(float(mxs[i]), 4),
             round(float(mys[i]), 4),
+            round(float(lsxs[i]), 3),
+            round(float(lsys[i]), 3),
+            round(float(rsxs[i]), 3),
+            round(float(rsys[i]), 3),
+            round(float(hxs[i]), 3),
+            round(float(hys[i]), 3),
+            round(float(txs[i]), 3),
+            round(float(tys[i]), 3),
         ])
 
     entry = {

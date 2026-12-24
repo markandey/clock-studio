@@ -64,6 +64,31 @@
   anchorImg.onload = () => { anchorReady = true; };
   anchorImg.src = "assets/yoga2/anchor.webp";
 
+  const studioBgImg = new Image();
+  let studioBgReady = false;
+  studioBgImg.onload = () => { studioBgReady = true; };
+  studioBgImg.src = "assets/yoga2/studio-bg.webp";
+
+  const ARM_SPRITES = {
+    armUpper:   { src: "./assets/frosted/arm-upper.webp",   w: 260, h: 126, img: null, ready: false },
+    armFore:    { src: "./assets/frosted/arm-forearm.webp", w: 260, h: 97,  img: null, ready: false },
+    handRag:    { src: "./assets/frosted/hand-rag.webp",    w: 240, h: 439, wristU: 0.604, wristV: 0.94, ragU: 0.50, ragV: 0.44, img: null, ready: false },
+    handMarker: { src: "./assets/frosted/hand-marker.webp", w: 260, h: 228, nibX: 2, nibY: 11, wristX: 146, wristY: 181, wristAxisAng: Math.atan2(25.5, 12.5), img: null, ready: false },
+  };
+  let armSpritesStarted = false;
+  function preloadArmSprites() {
+    if (armSpritesStarted) return;
+    armSpritesStarted = true;
+    for (const k of Object.keys(ARM_SPRITES)) {
+      const sp = ARM_SPRITES[k];
+      const im = new Image();
+      im.decoding = "async";
+      im.onload = () => { sp.ready = true; tracksListeners.forEach((fn) => { try { fn(); } catch (e) {} }); };
+      im.src = sp.src;
+      sp.img = im;
+    }
+  }
+
   let tracksData = null;
   let tracksListeners = [];
   let assetsStarted = false;
@@ -72,6 +97,7 @@
   function startAssetPreload() {
     if (assetsStarted) return;
     assetsStarted = true;
+    preloadArmSprites();
     fetch("assets/yoga2/tracks.json")
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
@@ -118,35 +144,52 @@
     return { duration: DEFAULT_DUR, wipe: [0.7, 2.2], draw: [2.5, 4.3], points: [] };
   }
 
-  // Sample per-frame tracked rag (rx, ry) and marker hand (mx, my) at clip time tClip
+  // Sample per-frame tracked rag, marker, shoulders, head, and torso at clip time tClip
+  function unpackTrackPt(p) {
+    return {
+      rx: p[1],
+      ry: p[2],
+      mx: p[3] != null ? p[3] : p[1],
+      my: p[4] != null ? p[4] : p[2],
+      lsx: p[5] != null ? p[5] : 0.54,
+      lsy: p[6] != null ? p[6] : 0.25,
+      rsx: p[7] != null ? p[7] : 0.40,
+      rsy: p[8] != null ? p[8] : 0.25,
+      hx:  p[9] != null ? p[9] : 0.47,
+      hy:  p[10] != null ? p[10] : 0.14,
+      tx:  p[11] != null ? p[11] : 0.47,
+      ty:  p[12] != null ? p[12] : 0.42,
+    };
+  }
+
   function sampleTrackHands(track, tClip) {
     const pts = track && track.points;
-    if (!pts || !pts.length) return { rx: 0.5, ry: 0.5, mx: 0.5, my: 0.5 };
-    if (tClip <= pts[0][0]) {
-      const p = pts[0];
-      return { rx: p[1], ry: p[2], mx: p[3] != null ? p[3] : p[1], my: p[4] != null ? p[4] : p[2] };
+    if (!pts || !pts.length) {
+      return { rx: 0.5, ry: 0.5, mx: 0.5, my: 0.5, lsx: 0.54, lsy: 0.25, rsx: 0.40, rsy: 0.25, hx: 0.47, hy: 0.14, tx: 0.47, ty: 0.42 };
     }
+    if (tClip <= pts[0][0]) return unpackTrackPt(pts[0]);
     const last = pts[pts.length - 1];
-    if (tClip >= last[0]) {
-      return { rx: last[1], ry: last[2], mx: last[3] != null ? last[3] : last[1], my: last[4] != null ? last[4] : last[2] };
-    }
+    if (tClip >= last[0]) return unpackTrackPt(last);
     for (let i = 1; i < pts.length; i++) {
       if (pts[i][0] >= tClip) {
-        const a = pts[i - 1], b = pts[i];
-        const f = (tClip - a[0]) / Math.max(0.001, b[0] - a[0]);
-        const amx = a[3] != null ? a[3] : a[1];
-        const amy = a[4] != null ? a[4] : a[2];
-        const bmx = b[3] != null ? b[3] : b[1];
-        const bmy = b[4] != null ? b[4] : b[2];
+        const a = unpackTrackPt(pts[i - 1]);
+        const b = unpackTrackPt(pts[i]);
+        const f = (tClip - pts[i - 1][0]) / Math.max(0.001, pts[i][0] - pts[i - 1][0]);
         return {
-          rx: lerp(a[1], b[1], f),
-          ry: lerp(a[2], b[2], f),
-          mx: lerp(amx, bmx, f),
-          my: lerp(amy, bmy, f),
+          rx: lerp(a.rx, b.rx, f),   ry: lerp(a.ry, b.ry, f),
+          mx: lerp(a.mx, b.mx, f),   my: lerp(a.my, b.my, f),
+          lsx: lerp(a.lsx, b.lsx, f), lsy: lerp(a.lsy, b.lsy, f),
+          rsx: lerp(a.rsx, b.rsx, f), rsy: lerp(a.rsy, b.rsy, f),
+          hx: lerp(a.hx, b.hx, f),   hy: lerp(a.hy, b.hy, f),
+          tx: lerp(a.tx, b.tx, f),   ty: lerp(a.ty, b.ty, f),
         };
       }
     }
-    return { rx: 0.5, ry: 0.5, mx: 0.5, my: 0.5 };
+    return unpackTrackPt(last);
+  }
+
+  function vidToDial(u, v) {
+    return { x: 500 - BASE_WH * 0.5 + u * BASE_WH, y: 500 - BASE_WH * 0.5 + v * BASE_WH };
   }
 
   /* ======================== POSITION-DRIVEN STROKE INTEGRATION ======================== */
@@ -243,7 +286,8 @@
     return SECTOR_CLIPS[idx] || "sector-12";
   }
 
-  // Compute hand-locked ink state for a given video timestamp tVid (100% static camera: zoom=1.0, pan=0)
+  // Compute hand-locked ink state + hybrid superimposed IK arm for a given video timestamp tVid
+  // (100% static camera: zoom=1.0, pan=0)
   function computeDrawState(plan, tVid) {
     const track = getTrack(plan.clip);
     const [w0, w1] = track.wipe || [0.7, 2.2];
@@ -254,9 +298,51 @@
     let smudge = null;
     let contactTip = null;
     let hourAngle = hAngleCur;
+    let hybrid = null;
+
+    const trNow = sampleTrackHands(track, tVid);
+    const shL = vidToDial(trNow.lsx, trNow.lsy);
+    const shR = vidToDial(trNow.rsx, trNow.rsy);
+    const head = vidToDial(trNow.hx, trNow.hy);
+    const torso = vidToDial(trNow.tx, trNow.ty);
+    const vRag = vidToDial(trNow.rx, trNow.ry);
+    const vMarker = vidToDial(trNow.mx, trNow.my);
+
+    // Choose which shoulder owns the video rag arm (normally anatomical left = viewer's right,
+    // unless the video reaches far to the viewer's left with her right arm)
+    const ragUseRightSh =
+      vRag.x < torso.x - 52 &&
+      Math.hypot(vRag.x - shR.x, vRag.y - shR.y) < Math.hypot(vRag.x - shL.x, vRag.y - shL.y) - 22;
+    const ragSh = ragUseRightSh ? shR : shL;
+    const ragSide = ragUseRightSh ? -1 : 1;
+
+    const WIPE_PRE = 0.24;
+    const WIPE_POST = 0.20;
+    const DRAW_PRE = 0.24;
+    const DRAW_POST = 0.22;
+
+    // Determine wipe direction up-front so pre-wipe fade-in aims at the exact wipe start point
+    const wipeMeta = computeHandStrokeProgress(track, w0, w1, (w0 + w1) * 0.5, "rag", mAngleCur);
+    const wipeStartU = wipeMeta.tipToCenter ? 1 : 0;
+    const wipeEndU = wipeMeta.tipToCenter ? 0 : 1;
 
     if (tVid < w0) {
       minHand = { angle: mAngleCur, seed: totalMin * 1.37, uStart: 0, uEnd: 1 };
+      if (tVid >= w0 - WIPE_PRE) {
+        const f = easeInOut(clamp((tVid - (w0 - WIPE_PRE)) / WIPE_PRE, 0, 1));
+        const startPt = handPoint(mAngleCur, wipeStartU, M_LEN, totalMin * 1.37);
+        hybrid = {
+          mode: "wipe",
+          alpha: f,
+          press: f * 0.85,
+          shoulder: ragSh,
+          side: ragSide,
+          target: { x: lerp(vRag.x, startPt.x, f), y: lerp(vRag.y, startPt.y, f) },
+          vHand: vRag,
+          head,
+          torso,
+        };
+      }
     } else if (tVid <= w1) {
       const st = computeHandStrokeProgress(track, w0, w1, tVid, "rag", mAngleCur);
       const wp = st.prog;
@@ -273,6 +359,23 @@
         tipToCenter: st.tipToCenter,
         alpha: Math.sin(clamp(wp, 0.05, 0.95) * Math.PI) * 0.92,
       };
+
+      const edgePt = handPoint(mAngleCur, edgeU, M_LEN, totalMin * 1.37);
+      // Subtle perpendicular scrubbing motion right on the ink edge
+      const rad = (mAngleCur - 90) * DEG;
+      const px = -Math.sin(rad), py = Math.cos(rad);
+      const scrub = Math.sin(wp * Math.PI * 6) * 7 * Math.sin(wp * Math.PI);
+      hybrid = {
+        mode: "wipe",
+        alpha: 1,
+        press: 0.92,
+        shoulder: ragSh,
+        side: ragSide,
+        target: { x: edgePt.x + px * scrub, y: edgePt.y + py * scrub },
+        vHand: vRag,
+        head,
+        torso,
+      };
     } else if (tVid < d0) {
       const gap = Math.max(0.12, d0 - w1);
       const gFrac = clamp((tVid - w1) / gap, 0, 1);
@@ -284,6 +387,35 @@
         tipToCenter: true,
         alpha: (1 - gFrac) * 0.32,
       };
+      if (tVid <= w1 + WIPE_POST && tVid < d0 - DRAW_PRE * 0.5) {
+        const f = 1 - easeInOut(clamp((tVid - w1) / WIPE_POST, 0, 1));
+        const endPt = handPoint(mAngleCur, wipeEndU, M_LEN, totalMin * 1.37);
+        hybrid = {
+          mode: "wipe",
+          alpha: f,
+          press: f * 0.85,
+          shoulder: ragSh,
+          side: ragSide,
+          target: { x: lerp(vRag.x, endPt.x, f), y: lerp(vRag.y, endPt.y, f) },
+          vHand: vRag,
+          head,
+          torso,
+        };
+      } else if (tVid >= d0 - DRAW_PRE) {
+        const f = easeInOut(clamp((tVid - (d0 - DRAW_PRE)) / DRAW_PRE, 0, 1));
+        const startPt = handPoint(mAngleNext, 0, M_LEN, (totalMin + 1) * 1.37);
+        hybrid = {
+          mode: "draw",
+          alpha: f,
+          press: f * 0.85,
+          shoulder: shR,
+          side: -1,
+          target: { x: lerp(vMarker.x, startPt.x, f), y: lerp(vMarker.y, startPt.y, f) },
+          vHand: vMarker,
+          head,
+          torso,
+        };
+      }
     } else if (tVid <= d1) {
       const st = computeHandStrokeProgress(track, d0, d1, tVid, "marker", mAngleNext);
       const dp = st.prog;
@@ -291,9 +423,35 @@
       hourAngle = lerp(hAngleCur, hAngleNext, dp);
       const tipPt = handPoint(mAngleNext, dp, M_LEN, (totalMin + 1) * 1.37);
       contactTip = { x: tipPt.x, y: tipPt.y, alpha: Math.sin(clamp(dp, 0.04, 0.96) * Math.PI) };
+      hybrid = {
+        mode: "draw",
+        alpha: 1,
+        press: 0.95,
+        shoulder: shR,
+        side: -1,
+        target: tipPt,
+        vHand: vMarker,
+        head,
+        torso,
+      };
     } else {
       minHand = { angle: mAngleNext, seed: (totalMin + 1) * 1.37, uStart: 0, uEnd: 1 };
       hourAngle = hAngleNext;
+      if (tVid <= d1 + DRAW_POST) {
+        const f = 1 - easeInOut(clamp((tVid - d1) / DRAW_POST, 0, 1));
+        const endPt = handPoint(mAngleNext, 1, M_LEN, (totalMin + 1) * 1.37);
+        hybrid = {
+          mode: "draw",
+          alpha: f,
+          press: f * 0.85,
+          shoulder: shR,
+          side: -1,
+          target: { x: lerp(vMarker.x, endPt.x, f), y: lerp(vMarker.y, endPt.y, f) },
+          vHand: vMarker,
+          head,
+          torso,
+        };
+      }
     }
 
     return {
@@ -301,6 +459,7 @@
       minHand,
       smudge,
       contactTip,
+      hybrid,
       panX: 0,
       panY: 0,
       zoom: 1.0,
@@ -638,6 +797,318 @@
     return slot;
   }
 
+  /* ======================== HYBRID SUPERIMPOSED IK ARM & MASKING ======================== */
+  function solveHybridIK(sh, target, baseL1, baseL2, side) {
+    const vx = target.x - sh.x;
+    const vy = target.y - sh.y;
+    const rawD = Math.hypot(vx, vy) || 1;
+    // Gently extend reach if target is at far dial edge so the hand NEVER detaches from shoulder or ink
+    let L1 = baseL1;
+    let L2 = baseL2;
+    const naturalMax = L1 + L2 - 10;
+    if (rawD > naturalMax) {
+      const stretch = (rawD + 14) / (L1 + L2);
+      L1 *= stretch;
+      L2 *= stretch;
+    }
+    const minD = Math.abs(L1 - L2) + 14;
+    const maxD = L1 + L2 - 4;
+    const d = clamp(rawD, minD, maxD);
+    const baseAngle = Math.atan2(vy, vx);
+    const cosA = clamp((L1 * L1 + d * d - L2 * L2) / (2 * L1 * d), -1, 1);
+    const a = Math.acos(cosA);
+
+    const e1 = { x: sh.x + Math.cos(baseAngle + a) * L1, y: sh.y + Math.sin(baseAngle + a) * L1 };
+    const e2 = { x: sh.x + Math.cos(baseAngle - a) * L1, y: sh.y + Math.sin(baseAngle - a) * L1 };
+    // Natural anatomical elbow: favors slightly down & outward to its own side
+    const score = (e) => (e.x - sh.x) * side * 1.45 + (e.y - sh.y) * 2.4;
+    const elbow = score(e1) >= score(e2) ? e1 : e2;
+    const wrist = { x: target.x, y: target.y };
+    return { shoulder: sh, elbow, wrist };
+  }
+
+  function drawPhotoLimb(ctx, sp, p1, p2, thickness, flipY, ovStart, ovEnd) {
+    if (!sp || !sp.ready) return;
+    const dx = p2.x - p1.x;
+    const dy = p2.y - p1.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const ang = Math.atan2(dy, dx);
+    const drawLen = len + ovStart + ovEnd;
+    ctx.save();
+    ctx.translate(p1.x, p1.y);
+    ctx.rotate(ang);
+    if (flipY) ctx.scale(1, -1);
+    ctx.drawImage(sp.img, -ovStart, -thickness * 0.5, drawLen, thickness);
+    ctx.restore();
+  }
+
+  function computeMarkerWristTarget(nibPt, sh) {
+    const MH = ARM_SPRITES.handMarker;
+    const k = 0.295;
+    const d = Math.hypot(MH.wristX - MH.nibX, MH.wristY - MH.nibY) * k;
+    const vx = nibPt.x - sh.x;
+    const vy = nibPt.y - sh.y;
+    const n = Math.hypot(vx, vy) || 1;
+    // Place wrist slightly toward shoulder/down-right from nib
+    return { x: nibPt.x - (vx / n) * d * 0.55 + 14, y: nibPt.y - (vy / n) * d * 0.55 + 22 };
+  }
+
+  function drawHybridRagArm(ctx, sh, ragTarget, side, press) {
+    const sp = ARM_SPRITES.handRag;
+    const ragH = 122 * (0.95 + press * 0.08);
+    // Offset IK wrist back from the rag center toward shoulder so the blue rag itself sits dead-on the ink edge
+    const vx = ragTarget.x - sh.x;
+    const vy = ragTarget.y - sh.y;
+    const dist = Math.hypot(vx, vy) || 1;
+    const ragOffset = ragH * (sp.wristV - sp.ragV) * 0.88;
+    const wristTarget = {
+      x: ragTarget.x - (vx / dist) * Math.min(ragOffset, dist * 0.45),
+      y: ragTarget.y - (vy / dist) * Math.min(ragOffset, dist * 0.45),
+    };
+
+    const ik = solveHybridIK(sh, wristTarget, 134, 130, side);
+    const flipY = side > 0;
+    drawPhotoLimb(ctx, ARM_SPRITES.armUpper, ik.shoulder, ik.elbow, 44, flipY, 14, 20);
+    drawPhotoLimb(ctx, ARM_SPRITES.armFore, ik.elbow, ik.wrist, 38, flipY, 16, 14);
+
+    if (sp.ready) {
+      const w = ragH * (sp.w / sp.h);
+      const ang = Math.atan2(ragTarget.y - ik.elbow.y, ragTarget.x - ik.elbow.x);
+      ctx.save();
+      ctx.translate(ik.wrist.x, ik.wrist.y);
+      ctx.rotate(ang + Math.PI * 0.5);
+      if (side < 0) ctx.scale(-1, 1);
+      ctx.drawImage(sp.img, -w * sp.wristU, -ragH * sp.wristV + 8, w, ragH);
+      ctx.restore();
+    }
+  }
+
+  function drawHybridMarkerArm(ctx, sh, nibPt, side, press) {
+    const sp = ARM_SPRITES.handMarker;
+    const wristTgt = computeMarkerWristTarget(nibPt, sh);
+    const ik = solveHybridIK(sh, wristTgt, 134, 130, side);
+
+    drawPhotoLimb(ctx, ARM_SPRITES.armUpper, ik.shoulder, ik.elbow, 42, false, 14, 18);
+
+    if (!sp.ready) {
+      drawPhotoLimb(ctx, ARM_SPRITES.armFore, ik.elbow, ik.wrist, 32, false, 16, 10);
+      return;
+    }
+
+    const k = 0.295 * (0.98 + press * 0.02);
+    const w = sp.w * k;
+    const h = sp.h * k;
+    const wxLocal = (sp.wristX - sp.nibX) * k;
+    const wyLocal = (sp.wristY - sp.nibY) * k;
+
+    const ux = Math.cos(sp.wristAxisAng), uy = Math.sin(sp.wristAxisAng);
+    const Ex = ik.elbow.x - nibPt.x, Ey = ik.elbow.y - nibPt.y;
+    const Bq = 2 * (wxLocal * ux + wyLocal * uy);
+    const Cq = wxLocal * wxLocal + wyLocal * wyLocal - (Ex * Ex + Ey * Ey);
+    const disc = Bq * Bq - 4 * Cq;
+    let rot;
+    if (disc >= 0) {
+      const lam = (-Bq + Math.sqrt(disc)) / 2;
+      const qx = wxLocal + Math.max(lam, 0) * ux;
+      const qy = wyLocal + Math.max(lam, 0) * uy;
+      rot = Math.atan2(Ey, Ex) - Math.atan2(qy, qx);
+    } else {
+      rot = Math.atan2(Ey, Ex) - Math.atan2(wyLocal, wxLocal) + Math.PI;
+    }
+    rot += 0.06 * clamp(press, 0, 1);
+
+    const c = Math.cos(rot), s = Math.sin(rot);
+    const wristJoin = { x: nibPt.x + wxLocal * c - wyLocal * s, y: nibPt.y + wxLocal * s + wyLocal * c };
+    const foreAng = Math.atan2(wristJoin.y - ik.elbow.y, wristJoin.x - ik.elbow.x);
+    const ext = 22 * (k / 0.28);
+    const foreEnd = { x: wristJoin.x + Math.cos(foreAng) * ext, y: wristJoin.y + Math.sin(foreAng) * ext };
+    drawPhotoLimb(ctx, ARM_SPRITES.armFore, ik.elbow, foreEnd, 32, false, 4, 0);
+
+    ctx.save();
+    ctx.translate(nibPt.x, nibPt.y);
+    ctx.rotate(rot);
+    ctx.drawImage(sp.img, -sp.nibX * k, -sp.nibY * k, w, h);
+    ctx.restore();
+  }
+
+  function drawGlassContactShadow(ctx, pt, press, radius) {
+    if (press <= 0.12) return;
+    const strength = clamp((press - 0.12) / 0.88, 0, 1);
+    const r = radius * (0.72 + 0.36 * strength);
+    ctx.save();
+    const g = ctx.createRadialGradient(pt.x, pt.y, r * 0.08, pt.x, pt.y, r);
+    g.addColorStop(0.0, "rgba(16, 20, 28, " + (0.24 * strength).toFixed(3) + ")");
+    g.addColorStop(0.45, "rgba(18, 22, 32, " + (0.10 * strength).toFixed(3) + ")");
+    g.addColorStop(1.0, "rgba(18, 22, 32, 0)");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Seamlessly mask out the original video active arm/rag/marker using the spotless studio-bg plate,
+  // while strictly protecting her head, face, hair, and torso/coral-outfit.
+  function drawMaskedStudioBgPatch(ctx, hybrid, maskBuf, bgPatchBuf, size, scale) {
+    if (!studioBgReady || !hybrid || hybrid.alpha <= 0.01) return;
+    const mctx = maskBuf.getContext("2d");
+    const pctx = bgPatchBuf.getContext("2d");
+
+    const sh = hybrid.shoulder;
+    const vh = hybrid.vHand;
+    const head = hybrid.head;
+    const torso = hybrid.torso;
+
+    mctx.setTransform(1, 0, 0, 1, 0, 0);
+    mctx.globalCompositeOperation = "source-over";
+    mctx.clearRect(0, 0, size, size);
+    mctx.save();
+    mctx.scale(scale, scale);
+
+    // Build arm erasure corridor from slightly outside the shoulder to the tracked video hand
+    const armDist = Math.hypot(vh.x - sh.x, vh.y - sh.y);
+    if (armDist > 26) {
+      const startX = lerp(sh.x, vh.x, 0.14);
+      const startY = lerp(sh.y, vh.y, 0.14);
+      // Midpoint bowed slightly outward & downward to cover a bent video elbow too
+      const midX = (startX + vh.x) * 0.5 + hybrid.side * 16;
+      const midY = (startY + vh.y) * 0.5 + 22;
+
+      mctx.strokeStyle = "#ffffff";
+      mctx.lineCap = "round";
+      mctx.lineJoin = "round";
+      mctx.lineWidth = hybrid.mode === "wipe" ? 74 : 62;
+      mctx.beginPath();
+      mctx.moveTo(startX, startY);
+      mctx.lineTo(vh.x, vh.y);
+      mctx.stroke();
+
+      mctx.lineWidth = hybrid.mode === "wipe" ? 66 : 56;
+      mctx.beginPath();
+      mctx.moveTo(startX, startY);
+      mctx.quadraticCurveTo(midX, midY, vh.x, vh.y);
+      mctx.stroke();
+    }
+
+    // Cover the tracked video rag / marker hand blob
+    mctx.fillStyle = "#ffffff";
+    mctx.beginPath();
+    mctx.arc(vh.x, vh.y, hybrid.mode === "wipe" ? 74 : 74, 0, Math.PI * 2);
+    mctx.fill();
+
+    // Protect head/face/hair & torso/coral-outfit from EVER being erased by studio-bg!
+    mctx.globalCompositeOperation = "destination-out";
+    mctx.fillStyle = "#000000";
+    // Protected head oval (generous so white wall never bleeds onto hair/face)
+    mctx.beginPath();
+    mctx.ellipse(head.x, head.y + 6, 68, 86, 0, 0, Math.PI * 2);
+    mctx.fill();
+    // Protected torso/bra/shorts oval (shifted slightly away from the active shoulder so the arm cleanly detaches)
+    const torsoShiftX = -hybrid.side * 10;
+    mctx.beginPath();
+    mctx.ellipse(torso.x + torsoShiftX, (sh.y + torso.y) * 0.52 + 30, 60, 145, 0, 0, Math.PI * 2);
+    mctx.fill();
+    // Protected shoulder cap itself
+    mctx.beginPath();
+    mctx.arc(sh.x - hybrid.side * 6, sh.y + 6, 24, 0, Math.PI * 2);
+    mctx.fill();
+
+    mctx.restore();
+
+    // Feather the mask and composite studio-bg through it
+    pctx.setTransform(1, 0, 0, 1, 0, 0);
+    pctx.globalCompositeOperation = "source-over";
+    pctx.clearRect(0, 0, size, size);
+    pctx.save();
+    pctx.scale(scale, scale);
+    pctx.filter = "blur(" + (2.0 * scale).toFixed(2) + "px)";
+    const x0 = 500 - BASE_WH * 0.5;
+    pctx.drawImage(studioBgImg, x0, x0, BASE_WH, BASE_WH);
+    pctx.restore();
+
+    pctx.globalCompositeOperation = "destination-in";
+    pctx.filter = "blur(" + (6 * scale).toFixed(2) + "px)";
+    pctx.drawImage(maskBuf, 0, 0);
+    pctx.filter = "none";
+    pctx.globalCompositeOperation = "source-over";
+
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = hybrid.alpha;
+    ctx.drawImage(bgPatchBuf, 0, 0);
+    ctx.restore();
+  }
+
+  // Composite the superimposed photographic IK arm with Yoga 2's frosted-glass depth blur
+  function compositeFrostedHybridArm(ctx, nearBuf, softBuf, deepBuf, size, scale, hybrid) {
+    if (!hybrid || hybrid.alpha <= 0.01) return;
+    const press = hybrid.press || 0.9;
+    const contact = hybrid.target;
+    const nearBlur = lerp(2.2, 1.55, press) * scale;
+    const farBlur = 2.4 * scale;
+
+    const sctx = softBuf.getContext("2d");
+    const dctx = deepBuf.getContext("2d");
+
+    sctx.setTransform(1, 0, 0, 1, 0, 0);
+    sctx.globalCompositeOperation = "source-over";
+    sctx.clearRect(0, 0, size, size);
+    sctx.filter = "blur(" + nearBlur.toFixed(2) + "px)";
+    sctx.drawImage(nearBuf, 0, 0);
+    sctx.filter = "none";
+
+    if (farBlur > nearBlur + 0.05) {
+      dctx.setTransform(1, 0, 0, 1, 0, 0);
+      dctx.globalCompositeOperation = "source-over";
+      dctx.clearRect(0, 0, size, size);
+      dctx.filter = "blur(" + farBlur.toFixed(2) + "px)";
+      dctx.drawImage(nearBuf, 0, 0);
+      dctx.filter = "none";
+
+      const cx = contact.x * scale, cy = contact.y * scale;
+      const r0 = 56 * scale, r1 = 185 * scale;
+      const gFar = dctx.createRadialGradient(cx, cy, r0, cx, cy, r1);
+      gFar.addColorStop(0, "rgba(0,0,0,0)");
+      gFar.addColorStop(0.5, "rgba(0,0,0,0.5)");
+      gFar.addColorStop(1, "rgba(0,0,0,1)");
+      dctx.globalCompositeOperation = "destination-in";
+      dctx.fillStyle = gFar;
+      dctx.fillRect(0, 0, size, size);
+      dctx.globalCompositeOperation = "source-over";
+
+      const gNear = sctx.createRadialGradient(cx, cy, r0, cx, cy, r1);
+      gNear.addColorStop(0, "rgba(0,0,0,0)");
+      gNear.addColorStop(0.5, "rgba(0,0,0,0.5)");
+      gNear.addColorStop(1, "rgba(0,0,0,1)");
+      sctx.globalCompositeOperation = "destination-out";
+      sctx.fillStyle = gNear;
+      sctx.fillRect(0, 0, size, size);
+      sctx.globalCompositeOperation = "source-over";
+
+      sctx.globalCompositeOperation = "lighter";
+      sctx.drawImage(deepBuf, 0, 0);
+      sctx.globalCompositeOperation = "source-over";
+    }
+
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = hybrid.alpha;
+    ctx.drawImage(softBuf, 0, 0);
+    // Crisp contact pass right around the pressed rag / marker nib
+    const contactAmt = clamp((press - 0.5) / 0.5, 0, 1);
+    if (contactAmt > 0.01) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(contact.x * scale, contact.y * scale, 56 * scale, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.globalAlpha = 0.25 * contactAmt * hybrid.alpha;
+      ctx.filter = "blur(" + (0.85 * scale).toFixed(2) + "px)";
+      ctx.drawImage(nearBuf, 0, 0);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
   /* ======================== FACE EXPORT ======================== */
   const yoga2Face = {
     id: "yoga-2",
@@ -659,6 +1130,11 @@
       this.ctx = c.getContext("2d");
       this.grainBuf = null;
       this.bezelBuf = null;
+      this.maskBuf = null;
+      this.bgPatchBuf = null;
+      this.armNearBuf = null;
+      this.armSoftBuf = null;
+      this.armDeepBuf = null;
       this.size = 0;
       this.cssSize = 0;
       this.lastT = null;
@@ -694,6 +1170,12 @@
       this.canvas.height = phys;
       this.grainBuf = buildGrainCanvas(phys);
       this.bezelBuf = buildBezelCanvas(phys);
+      const mkBuf = () => { const b = document.createElement("canvas"); b.width = phys; b.height = phys; return b; };
+      this.maskBuf = mkBuf();
+      this.bgPatchBuf = mkBuf();
+      this.armNearBuf = mkBuf();
+      this.armSoftBuf = mkBuf();
+      this.armDeepBuf = mkBuf();
     },
 
     syncVideo(plan, t) {
@@ -829,6 +1311,36 @@
         this.drawVideoSource(ctx, anchorImg, 0, 0, 1.0, 1);
       }
       ctx.restore();
+
+      // ---- LAYER 1B: Hybrid Precision Superimposed Frosted-Glass IK Arm ----
+      const videoAlignedForHybrid =
+        activeReady &&
+        active.clip === plan.clip &&
+        !active.el.seeking &&
+        Math.abs(active.el.currentTime - plan.tClip) < 0.45;
+      if (videoAlignedForHybrid && drawState.hybrid && drawState.hybrid.alpha > 0.01 && this.maskBuf && this.armNearBuf) {
+        const hy = drawState.hybrid;
+        // 1. Cleanly mask out her original video active forearm/hand using the spotless studio-bg plate
+        drawMaskedStudioBgPatch(ctx, hy, this.maskBuf, this.bgPatchBuf, size, scale);
+
+        // 2. Subtle glass contact proximity shadow under the pressed rag / marker nib
+        drawGlassContactShadow(ctx, hy.target, hy.press * hy.alpha, hy.mode === "wipe" ? 42 : 24);
+
+        // 3. Draw the photographic IK arm anchored at her real video shoulder & locked to the minute hand
+        const actx = this.armNearBuf.getContext("2d");
+        actx.setTransform(1, 0, 0, 1, 0, 0);
+        actx.clearRect(0, 0, size, size);
+        actx.save();
+        actx.scale(scale, scale);
+        if (hy.mode === "wipe") {
+          drawHybridRagArm(actx, hy.shoulder, hy.target, hy.side, hy.press);
+        } else {
+          drawHybridMarkerArm(actx, hy.shoulder, hy.target, hy.side, hy.press);
+        }
+        actx.restore();
+
+        compositeFrostedHybridArm(ctx, this.armNearBuf, this.armSoftBuf, this.armDeepBuf, size, scale, hy);
+      }
 
       // ---- LAYER 2: Subtle Time-of-Day Ambient Lighting Tint ----
       const amb = ambientTintForHour(plan.dayHour);

@@ -2256,7 +2256,7 @@
   /* ======================== FACE EXPORT ======================== */
   const frostedMarker = {
     id: "frosted-marker",
-    name: "Real Time Glass",
+    name: "Yoga 1",
     tag: "Kinetic · Frosted Glass",
     bg: "#12151c",
     thumb: '<svg viewBox="0 0 120 120"><defs><radialGradient id="fg_t" cx="38%" cy="32%" r="70%"><stop offset="0%" stop-color="#f7f4ec"/><stop offset="65%" stop-color="#dfd9cd"/><stop offset="100%" stop-color="#b6afa4"/></radialGradient><filter id="fg_b"><feGaussianBlur stdDeviation="1.9"/></filter></defs><circle cx="60" cy="60" r="54" fill="url(#fg_t)" stroke="#7a8290" stroke-width="5"/><g filter="url(#fg_b)" opacity="0.88"><circle cx="58" cy="34" r="9" fill="#d89c74"/><path d="M47 46 C47 41 69 41 69 46 L68 62 L48 62 Z" fill="#e84a3f"/><path d="M48 70 L68 70 L70 84 L46 84 Z" fill="#e84a3f"/><path d="M68 49 Q80 42 86 35" stroke="#d89c74" stroke-width="4.5" stroke-linecap="round" fill="none"/></g><circle cx="60" cy="60" r="50" fill="#f7f9fc" opacity="0.16"/><line x1="60" y1="60" x2="43" y2="45" stroke="#171a22" stroke-width="5" stroke-linecap="round"/><line x1="60" y1="60" x2="87" y2="33" stroke="#171a22" stroke-width="3.6" stroke-linecap="round"/><circle cx="60" cy="60" r="2.6" fill="#171a22"/></svg>',
