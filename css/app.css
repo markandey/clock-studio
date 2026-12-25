@@ -670,3 +670,8 @@ body[data-zen="1"] .sd-footer {
 .sky-mode-label { font-size: 12px; font-weight: 700; opacity: .72; letter-spacing: .02em; }
 #skySeg { max-width: 100%; flex-wrap: wrap; }
 #skySeg button { white-space: nowrap; }
+
+/* ---------- Soccer watch face ---------- */
+.face-soccer { overflow: hidden; }
+.soccer-wrap { position: absolute; inset: 0; }
+.soccer-canvas { width: 100%; height: 100%; display: block; }
