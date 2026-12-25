@@ -780,6 +780,156 @@
     return out;
   }
 
+
+  function planetRadius(name, R) {
+    if (name === "Jupiter") return Math.max(7.2, R * 0.026);
+    if (name === "Saturn") return Math.max(6.0, R * 0.021);
+    if (name === "Mars") return Math.max(5.6, R * 0.019);
+    if (name === "Venus") return Math.max(6.0, R * 0.021);
+    return Math.max(4.6, R * 0.015);
+  }
+  function planetExtent(name, R) {
+    const r = planetRadius(name, R);
+    return name === "Saturn" ? r * 2.35 : r;
+  }
+  function limbShade(ctx, r) {
+    const g = ctx.createRadialGradient(-r * 0.28, -r * 0.32, r * 0.15, 0, 0, r);
+    g.addColorStop(0, "rgba(255,255,255,0.18)");
+    g.addColorStop(0.62, "rgba(255,255,255,0)");
+    g.addColorStop(1, "rgba(12, 8, 10, 0.42)");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  function drawDetailedPlanet(ctx, name, x, y, R, alpha) {
+    const r = planetRadius(name, R);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.globalAlpha = alpha;
+    ctx.shadowBlur = 0;
+    const ringTilt = -0.42;
+    if (name === "Saturn") {
+      ctx.save();
+      ctx.rotate(ringTilt);
+      ctx.beginPath();
+      ctx.rect(-r * 2.6, -r * 2.6, r * 5.2, r * 2.6);
+      ctx.clip();
+      ctx.strokeStyle = "rgba(232, 206, 140, 0.95)";
+      ctx.lineWidth = Math.max(1.1, r * 0.28);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 2.15, r * 0.72, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(168, 132, 72, 0.85)";
+      ctx.lineWidth = Math.max(0.6, r * 0.10);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 1.72, r * 0.56, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.clip();
+    if (name === "Jupiter") {
+      ctx.fillStyle = "#f3e2c0";
+      ctx.fillRect(-r, -r, r * 2, r * 2);
+      const bands = [
+        [-0.92, 0.22, "#e7d3a4"],
+        [-0.62, 0.20, "#c9844a"],
+        [-0.34, 0.16, "#f6ead0"],
+        [-0.12, 0.22, "#b85a38"],
+        [0.16, 0.18, "#f0dcb4"],
+        [0.40, 0.20, "#c46a3c"],
+        [0.66, 0.22, "#e8d2a6"],
+      ];
+      for (const [y0, h, col] of bands) {
+        ctx.fillStyle = col;
+        ctx.fillRect(-r, y0 * r, r * 2, h * r);
+      }
+      ctx.fillStyle = "#c44732";
+      ctx.beginPath();
+      ctx.ellipse(r * 0.28, r * 0.28, r * 0.22, r * 0.13, -0.15, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (name === "Saturn") {
+      ctx.fillStyle = "#e2c27a";
+      ctx.fillRect(-r, -r, r * 2, r * 2);
+      ctx.fillStyle = "#c9a25a";
+      ctx.fillRect(-r, -r * 0.18, r * 2, r * 0.22);
+      ctx.fillStyle = "#f0dca4";
+      ctx.fillRect(-r, -r * 0.55, r * 2, r * 0.16);
+      ctx.fillStyle = "#d2ae68";
+      ctx.fillRect(-r, r * 0.28, r * 2, r * 0.18);
+    } else if (name === "Mars") {
+      ctx.fillStyle = "#c4452c";
+      ctx.fillRect(-r, -r, r * 2, r * 2);
+      ctx.fillStyle = "rgba(92, 32, 24, 0.72)";
+      ctx.beginPath();
+      ctx.ellipse(-r * 0.22, r * 0.08, r * 0.38, r * 0.22, 0.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(r * 0.32, r * 0.28, r * 0.26, r * 0.16, -0.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#f4f7fb";
+      ctx.beginPath();
+      ctx.ellipse(0, -r * 0.72, r * 0.34, r * 0.18, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (name === "Venus") {
+      const g = ctx.createRadialGradient(-r * 0.25, -r * 0.3, r * 0.1, 0, 0, r);
+      g.addColorStop(0, "#fff6dc");
+      g.addColorStop(0.55, "#f3ddb0");
+      g.addColorStop(1, "#e0bc78");
+      ctx.fillStyle = g;
+      ctx.fillRect(-r, -r, r * 2, r * 2);
+      ctx.strokeStyle = "rgba(214, 176, 110, 0.45)";
+      ctx.lineWidth = Math.max(0.6, r * 0.10);
+      ctx.beginPath();
+      ctx.ellipse(0, -r * 0.12, r * 0.72, r * 0.22, 0.3, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(r * 0.05, r * 0.28, r * 0.62, r * 0.16, -0.25, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = "#c5ccd4";
+      ctx.fillRect(-r, -r, r * 2, r * 2);
+      ctx.fillStyle = "rgba(92, 100, 112, 0.7)";
+      ctx.beginPath();
+      ctx.arc(-r * 0.25, -r * 0.1, r * 0.22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(r * 0.28, r * 0.22, r * 0.16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(r * 0.05, -r * 0.38, r * 0.12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "rgba(150, 158, 168, 0.55)";
+      ctx.beginPath();
+      ctx.ellipse(-r * 0.05, r * 0.35, r * 0.34, r * 0.16, 0.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    limbShade(ctx, r);
+    ctx.restore();
+    if (name === "Saturn") {
+      ctx.save();
+      ctx.rotate(ringTilt);
+      ctx.beginPath();
+      ctx.rect(-r * 2.6, 0, r * 5.2, r * 2.6);
+      ctx.clip();
+      ctx.strokeStyle = "rgba(244, 222, 164, 0.98)";
+      ctx.lineWidth = Math.max(1.2, r * 0.30);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 2.15, r * 0.72, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(186, 146, 78, 0.9)";
+      ctx.lineWidth = Math.max(0.6, r * 0.10);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 1.72, r * 0.56, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
   const URSA_MAJOR_LINES = [[0, 1], [1, 2], [2, 3], [3, 0], [3, 4], [4, 5], [5, 6]];
   // Orion figure, indices into its star list:
   // 0 Betelgeuse, 1 Bellatrix, 2 Meissa, 3 Mintaka, 4 Alnilam, 5 Alnitak, 6 Saiph, 7 Rigel
@@ -1297,6 +1447,8 @@
 
       // Night pointer on top of everything inside the sky aperture.
       if (fx.sky > 0.002 || fx.uma > 0.002) this.drawNightArrow(ctx, cam, t, astro, fx);
+
+      if (fx.sky > 0.002) this.drawSkyLabels(ctx, cam, t, astro, fx);
 
       ctx.restore();
     },
@@ -1873,11 +2025,164 @@
 
 
     // Ursa Major sightline and night arrow, drawn last so rings, pole and labels never hide the arrow tip.
+
+    drawSkyLabels(ctx, cam, t, astro, fx) {
+      const { cx, cy, R } = cam;
+      const vis = Math.max(fx.stars, fx.uma * 0.85);
+      if (vis <= 0.02) { window.__skyLabels = []; return; }
+      const apertureR = 0.77;
+      const apR = R * apertureR;
+      const maxStarR = apR * 0.93;
+      const lstDeg = astro.lstDeg;
+      const wash = horizonWashModel(astro.altDeg, fx.sky);
+      const washFade = (x, y) => 1 - 0.94 * horizonWashAt(wash, cx, cy, apR, astro.azDeg, x, y);
+      const project = (raDeg, decDeg) => {
+        const rNorm = (90 - decDeg) / 104;
+        if (rNorm < 0 || rNorm > 0.98) return null;
+        const ang = (raDeg - lstDeg) * RAD;
+        return { x: cx + rNorm * maxStarR * Math.sin(ang), y: cy + rNorm * maxStarR * Math.cos(ang) };
+      };
+      const fs = Math.max(8, Math.round(R * 0.030));
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, apR - 1, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.font = "600 " + fs + "px Inter, system-ui, sans-serif";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.shadowBlur = 0;
+
+      const boxes = [];
+      const addBox = (x, y, w, h) => boxes.push({ x, y, w, h });
+      const hit = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+      const segDist = (px, py, x1, y1, x2, y2) => {
+        const dx = x2 - x1, dy = y2 - y1;
+        const L2 = dx * dx + dy * dy || 1;
+        let u = ((px - x1) * dx + (py - y1) * dy) / L2;
+        u = clamp(u, 0, 1);
+        return Math.hypot(px - (x1 + dx * u), py - (y1 + dy * u));
+      };
+      const boxHitsSeg = (b, seg) => {
+        const pts = [
+          [b.x, b.y], [b.x + b.w, b.y], [b.x, b.y + b.h], [b.x + b.w, b.y + b.h],
+          [b.x + b.w / 2, b.y + b.h / 2],
+        ];
+        return pts.some((p) => segDist(p[0], p[1], seg[0], seg[1], seg[2], seg[3]) < 5);
+      };
+      addBox(cx - R * 0.055, cy - R * 0.055, R * 0.11, R * 0.11);
+      if (this._degLabel) {
+        const d = this._degLabel;
+        addBox(d.x - d.w / 2, d.y - d.h / 2, d.w, d.h);
+      }
+      const bodies = [];
+      const planets = computePlanets(t.date);
+      for (const pl of planets) {
+        const p = project(pl.raDeg, pl.decDeg);
+        if (!p) continue;
+        const ext = planetExtent(pl.name, R);
+        bodies.push({ kind: "planet", name: pl.name, x: p.x, y: p.y, r: ext });
+        addBox(p.x - ext, p.y - ext, ext * 2, ext * 2);
+      }
+      if (this.lastMoon && fx.moon > 0.01) {
+        const discR = Math.max(5.6, R * 0.036) * MOON_DISPLAY_SCALE;
+        const rNorm = clamp((90 - this.lastMoon.decDeg) / 104, 0, 0.98);
+        const mAng = (this.lastMoon.raDeg - lstDeg) * RAD;
+        let mr = rNorm * maxStarR;
+        const rMax = apR - discR * 1.15;
+        if (mr > rMax) mr = rMax;
+        const mx = cx + mr * Math.sin(mAng);
+        const my = cy + mr * Math.cos(mAng);
+        addBox(mx - discR * 1.15, my - discR * 1.15, discR * 2.3, discR * 2.3);
+      }
+
+      const rendered = [];
+      const tryLabel = (name, x, y, bodyR, op) => {
+        if (op < 0.05) return false;
+        const tw = ctx.measureText(name).width;
+        const th = fs + 2;
+        const gap = bodyR + 3;
+        const cands = [
+          [x + gap, y - th / 2],
+          [x - gap - tw, y - th / 2],
+          [x - tw / 2, y - gap - th],
+          [x - tw / 2, y + gap],
+          [x + gap * 0.7, y - gap - th],
+          [x - gap * 0.7 - tw, y + gap],
+          [x + gap, y - gap - th],
+          [x - gap - tw, y - gap - th],
+          [x + gap, y + gap],
+          [x - gap - tw, y + gap],
+          [x + gap * 1.6, y - th / 2],
+          [x - gap * 1.6 - tw, y - th / 2],
+          [x - tw / 2, y - gap - th * 2.1],
+          [x - tw / 2, y + gap + th * 1.1],
+        ];
+        const ix = cx - x, iy = cy - y;
+        const il = Math.hypot(ix, iy) || 1;
+        const ux = ix / il, uy = iy / il;
+        for (const dist of [gap + 2, gap + th + 2, gap + th * 2.2]) {
+          cands.push([x + ux * dist - tw / 2, y + uy * dist - th / 2]);
+          cands.push([x + ux * dist - tw / 2 + uy * (tw * 0.6), y + uy * dist - th / 2 - ux * (tw * 0.6)]);
+          cands.push([x + ux * dist - tw / 2 - uy * (tw * 0.6), y + uy * dist - th / 2 + ux * (tw * 0.6)]);
+        }
+        for (const [lx, ly] of cands) {
+          const box = { x: lx - 1, y: ly, w: tw + 2, h: th };
+          const corners = [[box.x, box.y], [box.x + box.w, box.y], [box.x, box.y + box.h], [box.x + box.w, box.y + box.h]];
+          if (corners.some((c) => Math.hypot(c[0] - cx, c[1] - cy) > apR - 3)) continue;
+          if (boxes.some((b) => hit(box, b))) continue;
+          if ((this._ptrSegs || []).some((seg) => boxHitsSeg(box, seg))) continue;
+          ctx.fillStyle = "rgba(226, 232, 240, " + (0.82 * op) + ")";
+          ctx.fillText(name, lx, ly + th / 2);
+          boxes.push(box);
+          rendered.push(name);
+          return true;
+        }
+        return false;
+      };
+
+      bodies.sort((a, b) => Math.hypot(b.x - cx, b.y - cy) - Math.hypot(a.x - cx, a.y - cy));
+      for (const b of bodies) {
+        const op = vis * washFade(b.x, b.y);
+        tryLabel(b.name, b.x, b.y, b.r, op);
+      }
+
+      const priority = ["Arcturus", "Vega", "Capella", "Betelgeuse", "Rigel", "Procyon", "Aldebaran", "Altair", "Deneb", "Regulus", "Sirius"];
+      let starLabels = 0;
+      for (const name of priority) {
+        if (starLabels >= 6) break;
+        const st = BRIGHT_STARS.find((s) => s[0] === name);
+        if (!st) continue;
+        let p;
+        if (name === "Betelgeuse" || name === "Rigel") {
+          const orion = CONSTELLATIONS.find((c) => c.name === "Orion");
+          const raw = orion.stars.map((star) => {
+            const raDeg = star[1] * 15;
+            const decDeg = star[2];
+            const rNorm = clamp((90 - decDeg) / 104, 0, 0.98);
+            const ang = (raDeg - lstDeg) * RAD;
+            return { name: star[0], x: cx + rNorm * maxStarR * Math.sin(ang), y: cy + rNorm * maxStarR * Math.cos(ang), mag: star[3] };
+          });
+          const oPts = enlargeOrion(raw, cx, cy, apR);
+          p = oPts.find((q) => q.name === name);
+        } else {
+          p = project(st[1] * 15, st[2]);
+        }
+        if (!p) continue;
+        if (Math.hypot(p.x - cx, p.y - cy) > apR - fs * 1.6) continue;
+        const op = vis * washFade(p.x, p.y);
+        if (tryLabel(name, p.x, p.y, Math.max(3.2, R * 0.012), op)) starLabels++;
+      }
+      window.__skyLabels = rendered;
+      ctx.restore();
+    },
+
     drawNightArrow(ctx, cam, t, astro, fx) {
       const { cx, cy, R } = cam;
       const apertureR = 0.77;
       const umaVis = fx.uma;
       const lume = fx.lume;
+      this._degLabel = null;
+      this._ptrSegs = null;
       if (umaVis <= 0.01) return;
       const lstDeg = astro.lstDeg;
       const maxStarR = R * apertureR * 0.93;
@@ -1937,6 +2242,10 @@
       const rawTipX = merak.x - vx * back;
       const rawTipY = merak.y - vy * back;
       const thetaRaw = Math.atan2(rawTipX - cx, rawTipY - cy);
+      this._ptrSegs = [
+        [merak.x, merak.y, cx, cy],
+        [cx, cy, farX, farY],
+      ];
 
       // Corrected time direction on the fixed ring.
       const fixed0 = this.fixedNightRingAngle(t);
@@ -2045,11 +2354,13 @@
         ctx.shadowColor = rgba([168, 255, 202], 0.8 * lume);
         ctx.fillStyle = rgba(mix3([236, 214, 160], [206, 255, 228], lume), 0.95 * umaVis);
         ctx.fillText(label, lp.x, lp.y);
+        this._degLabel = { x: lp.x, y: lp.y, w: ctx.measureText(label).width + 6, h: fs + 4 };
         ctx.shadowBlur = 0;
       }
 
       // 5. Corrected time line from the pole to the fixed ring, with glowing arrowhead.
       const tip = starPoint(cx, cy, rim, thetaFarTime);
+      if (this._ptrSegs) this._ptrSegs.push([cx, cy, tip.x, tip.y]);
       const dirx = Math.sin(thetaFarTime), diry = Math.cos(thetaFarTime);
       const tLen = Math.max(9, R * 0.055);
       const tWid = tLen * 0.46;
@@ -2271,7 +2582,7 @@
           ctx.fill();
         }
 
-        // Naked-eye planets inside the same polar sky projection. Crisp dots, no glare.
+        // Detailed miniature planets inside the same polar sky projection.
         {
           const planets = computePlanets(t.date);
           const planetVis = Math.max(starVis, umaVis * 0.9);
@@ -2283,10 +2594,7 @@
             const py = cy + rNorm * maxStarR * Math.cos(ang);
             const op = planetVis * 0.98 * washFade(px, py);
             if (op < 0.004) continue;
-            ctx.fillStyle = rgba(pl.color, op);
-            ctx.beginPath();
-            ctx.arc(px, py, Math.max(3.2, R * 0.016), 0, Math.PI * 2);
-            ctx.fill();
+            drawDetailedPlanet(ctx, pl.name, px, py, R, op);
           }
         }
 
