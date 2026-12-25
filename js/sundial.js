@@ -1727,8 +1727,8 @@
       ctx.clip();
       ctx.shadowBlur = 0;
 
-      // Raw Ursa Major sightline: Merak -> Dubhe -> Polaris, extended both ways to the inner edge
-      // of the night hour ring. The time-telling end is the Merak side.
+      // Sightline Merak -> Dubhe -> Polaris. v points from the pointer stars toward Polaris
+      // and continues through the centre to the far side of the night hour ring.
       const merak = umaPts[1], dubhe = umaPts[0];
       let vx = dubhe.x - merak.x, vy = dubhe.y - merak.y;
       const vlen = Math.hypot(vx, vy) || 1;
@@ -1742,10 +1742,15 @@
         return -bq + Math.sqrt(disc);
       };
       const fwd = hitRim(dubhe.x, dubhe.y, vx, vy);
+      const farX = dubhe.x + vx * fwd;
+      const farY = dubhe.y + vy * fwd;
+      // Screen angle convention of starPoint: x = cx + r sin(ang), y = cy + r cos(ang).
+      // The continuation through Polaris, on the far side from Ursa Major.
+      const thetaCont = Math.atan2(farX - cx, farY - cy);
+      // The same sightline on the Ursa Major side. On Jan 1 this end coincides with local time.
       const back = hitRim(merak.x, merak.y, -vx, -vy);
       const rawTipX = merak.x - vx * back;
       const rawTipY = merak.y - vy * back;
-      // Screen angle convention of starPoint: x = cx + r sin(ang), y = cy + r cos(ang).
       const thetaRaw = Math.atan2(rawTipX - cx, rawTipY - cy);
 
       // Corrected time direction on the fixed ring.
@@ -1759,7 +1764,7 @@
       const lumeCol = mix3([214, 176, 96], [176, 255, 210], lume);
       const glowPx = lume * Math.max(4, R * 0.03);
 
-      // 1. Shaded seasonal-shift wedge between raw and corrected directions.
+      // 1. Shaded seasonal-shift wedge between the sightline and the corrected time direction.
       if (Math.abs(delta) > 0.002) {
         const wg = ctx.createRadialGradient(cx, cy, R * 0.04, cx, cy, rim);
         wg.addColorStop(0, rgba(lumeCol, 0.04 * umaVis));
@@ -1777,15 +1782,41 @@
         ctx.fill();
       }
 
-      // 2. Raw sightline (delicate, no arrowhead).
+      // 2. Pointer arrow: Merak -> Dubhe -> North Star, arrowhead stopping just shy of the centre.
+      const hubGap = Math.max(7, R * 0.034);
+      const toCx = cx - merak.x, toCy = cy - merak.y;
+      const merakToCenter = Math.hypot(toCx, toCy) || 1;
+      const tipDist = Math.max(hubGap, merakToCenter - hubGap);
+      const tipX = merak.x + vx * tipDist;
+      const tipY = merak.y + vy * tipDist;
+      const aLen = Math.max(7, R * 0.038);
+      const aWid = aLen * 0.48;
+      const baseX = tipX - vx * aLen, baseY = tipY - vy * aLen;
+      ctx.strokeStyle = rgba(mix3([200, 176, 120], [150, 214, 184], lume * 0.8), 0.72 * umaVis);
+      ctx.lineWidth = 1.05;
+      ctx.beginPath();
+      ctx.moveTo(merak.x, merak.y);
+      ctx.lineTo(baseX, baseY);
+      ctx.stroke();
+      const px = -vy, py = vx;
+      ctx.fillStyle = rgba(mix3([220, 196, 130], [186, 255, 216], lume), 0.92 * umaVis);
+      ctx.beginPath();
+      ctx.moveTo(tipX, tipY);
+      ctx.lineTo(baseX + px * aWid, baseY + py * aWid);
+      ctx.lineTo(tipX - vx * aLen * 0.72, tipY - vy * aLen * 0.72);
+      ctx.lineTo(baseX - px * aWid, baseY - py * aWid);
+      ctx.closePath();
+      ctx.fill();
+
+      // 3. Continuation of that sightline straight through Polaris to the far rim.
       ctx.strokeStyle = rgba(mix3([200, 176, 120], [150, 214, 184], lume * 0.8), 0.55 * umaVis);
       ctx.lineWidth = 0.9;
       ctx.beginPath();
-      ctx.moveTo(rawTipX, rawTipY);
-      ctx.lineTo(dubhe.x + vx * fwd, dubhe.y + vy * fwd);
+      ctx.moveTo(cx + vx * hubGap, cy + vy * hubGap);
+      ctx.lineTo(farX, farY);
       ctx.stroke();
 
-      // 3. Measurement arc between the two directions at mid-sky radius.
+      // 4. Measurement arc between the sightline and the corrected time direction.
       const arcR = R * apertureR * 0.50;
       if (Math.abs(delta) > 0.002) {
         ctx.strokeStyle = rgba(lumeCol, 0.75 * umaVis);
@@ -1798,7 +1829,6 @@
           if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
         }
         ctx.stroke();
-        // degree ticks every 15 degrees along the arc when wide enough
         if (Math.abs(deltaDeg) >= 30) {
           const sgn = Math.sign(delta);
           for (let d = 15; d < Math.abs(deltaDeg) - 1; d += 15) {
@@ -1812,7 +1842,6 @@
           }
         }
       }
-      // Angle readout near the arc, at the bisector of the wedge (or just off the line when ~0).
       {
         const shown = Math.abs(deltaDeg) < 0.5 ? 0 : deltaDeg;
         const label = (shown > 0 ? "+" : shown < 0 ? "\u2212" : "") + Math.abs(Math.round(shown)) + "\u00b0";
@@ -1830,12 +1859,12 @@
         ctx.shadowBlur = 0;
       }
 
-      // 4. Corrected time line from the pole (centre) to the fixed ring, with glowing arrowhead.
+      // 5. Corrected time line from the pole to the fixed ring, with glowing arrowhead.
       const tip = starPoint(cx, cy, rim, thetaTime);
       const dirx = Math.sin(thetaTime), diry = Math.cos(thetaTime);
-      const aLen = Math.max(9, R * 0.055);
-      const aWid = aLen * 0.46;
-      const baseX = tip.x - dirx * aLen, baseY = tip.y - diry * aLen;
+      const tLen = Math.max(9, R * 0.055);
+      const tWid = tLen * 0.46;
+      const tBaseX = tip.x - dirx * tLen, tBaseY = tip.y - diry * tLen;
       ctx.save();
       ctx.shadowBlur = glowPx;
       ctx.shadowColor = rgba([168, 255, 202], 0.9 * lume);
@@ -1843,15 +1872,15 @@
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.moveTo(cx, cy);
-      ctx.lineTo(baseX, baseY);
+      ctx.lineTo(tBaseX, tBaseY);
       ctx.stroke();
-      const px = -diry, py = dirx;
+      const qx = -diry, qy = dirx;
       ctx.fillStyle = rgba(mix3([242, 204, 112], [200, 255, 224], lume), 0.98 * umaVis);
       ctx.beginPath();
       ctx.moveTo(tip.x, tip.y);
-      ctx.lineTo(baseX + px * aWid, baseY + py * aWid);
-      ctx.lineTo(tip.x - dirx * aLen * 0.72, tip.y - diry * aLen * 0.72);
-      ctx.lineTo(baseX - px * aWid, baseY - py * aWid);
+      ctx.lineTo(tBaseX + qx * tWid, tBaseY + qy * tWid);
+      ctx.lineTo(tip.x - dirx * tLen * 0.72, tip.y - diry * tLen * 0.72);
+      ctx.lineTo(tBaseX - qx * tWid, tBaseY - qy * tWid);
       ctx.closePath();
       ctx.fill();
       ctx.restore();
