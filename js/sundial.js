@@ -1105,13 +1105,11 @@
       // 4. Daytime Sleek 3D Cylindrical Brass Pole + Real 3D Shadow
       // The brass pole stays in place day and night; only its shadow follows daylight.
       // Unified 12-month rings & markings (same geometry day and night)
-      this.drawUnifiedMonthRings(ctx, cam, t, astro, fx, currentMonth);
 
       // 4. Daytime Sleek 3D Cylindrical Brass Pole + Real 3D Shadow
       // The brass pole stays in place day and night; only its shadow follows daylight.
       this.drawPoleAndShadow(ctx, cam, astro, sunX, sunY, sunZ, dayFactor, goldenFactor, 1, fx);
 
-      this.drawUnifiedMonthLabels(ctx, cam, fx, currentMonth);
 
       // Small sun disc opposite the pole's shadow, on the outer rim track.
       this.drawSunMarker(ctx, cam, astro, goldenFactor, fx);
@@ -1199,16 +1197,6 @@
         const dx = Math.sin(theta);
         const dy = hemi * Math.cos(theta);
 
-        // Daytime radial hour line across the dial
-        if (skyNight < 0.985) {
-          const lineA = (1 - skyNight) * 0.48;
-          ctx.strokeStyle = "rgba(82, 64, 38, " + lineA + ")";
-          ctx.lineWidth = hr === 12 ? 1.4 : 0.9;
-          ctx.beginPath();
-          ctx.moveTo(cx + dx * R * 0.19, cy - dy * R * 0.19);
-          ctx.lineTo(cx + dx * R * 0.77, cy - dy * R * 0.77);
-          ctx.stroke();
-        }
 
         // Outer chapter ring tick: crisp in daylight, muted dark bronze at night
         const tickC = mix3([88, 68, 38], [112, 90, 58], dayDark);
@@ -1343,11 +1331,11 @@
         ctx.clip();
 
         const lowSunSoft = clamp(1 - astro.altDeg / 40, 0.3, 1.0) + (1 - shadowStrength) * 0.9;
-        const baseW = R * 0.022;
+        const baseW = R * 0.0115; // slender needle shadow matching the thin pole
         const passes = [
-          { tipW: baseW + R * 0.036 * lowSunSoft, alpha: 0.11 * shadowStrength },
-          { tipW: baseW + R * 0.020 * lowSunSoft, alpha: 0.17 * shadowStrength },
-          { tipW: baseW + R * 0.008 * lowSunSoft, alpha: 0.24 * shadowStrength },
+          { tipW: baseW + R * 0.0187 * lowSunSoft, alpha: 0.11 * shadowStrength },
+          { tipW: baseW + R * 0.0104 * lowSunSoft, alpha: 0.17 * shadowStrength },
+          { tipW: baseW + R * 0.0042 * lowSunSoft, alpha: 0.24 * shadowStrength },
           { tipW: baseW * 0.95,                   alpha: 0.36 * shadowStrength },
         ];
 
@@ -1371,7 +1359,7 @@
 
       // 2. Turned Circular Antique Brass Base Collar at center
       const pBase = cam.project(0, 0, 0);
-      const collarR = R * 0.068;
+      const collarR = R * 0.036; // slim turned collar for the thin precision pin
       // Subtle ambient occlusion under base collar
       ctx.fillStyle = "rgba(18, 14, 10, 0.36)";
       ctx.beginPath();
@@ -1398,8 +1386,8 @@
       const dx = pTip.x - pBase.x, dy = pTip.y - pBase.y;
       const len = Math.max(1, Math.hypot(dx, dy));
       const nx = -dy / len, ny = dx / len; // perpendicular to pole shaft on screen
-      const rBase = R * 0.024;
-      const rTip = R * 0.019 * pTip.k;
+      const rBase = R * 0.0125; // ~48% thinner shaft
+      const rTip = R * 0.0099 * pTip.k;
 
       // Cross-sectional metallic cylinder gradient shifted by sun direction
       const sunSide = clamp(nx * sunX - ny * sunY, -0.7, 0.7);
