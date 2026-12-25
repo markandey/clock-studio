@@ -379,7 +379,7 @@
       const y0 = Math.max(0, Math.floor((cy - R - 2) * dpr)), y1 = Math.min(Hh - 1, Math.ceil((cy + R + 2) * dpr));
       const pxScale = 1 / (R * dpr); // pixel size in ball units
 
-      const white = [238, 236, 228], black = [30, 31, 35];
+      const white = [253, 252, 248], black = [40, 41, 46];
 
       for (let py = y0; py <= y1; py++) {
         const sy = (py + 0.5) / dpr;
@@ -432,19 +432,28 @@
 
           // spherical lighting (view space normal = (vx, vy, vz) with y up)
           const ndl = vx * L[0] + vy * L[1] + vz * L[2];
-          const diff = Math.max(0, ndl);
-          let shade = 0.30 + 0.74 * diff;
-          // soft wrap for a leather-like terminator
-          shade = 0.36 + 0.70 * Math.pow(diff, 0.9);
-          // specular: broad satin sheen + tighter highlight on the upper-left dome
+          // Bright stadium lighting: strong ambient/hemisphere fill so the white panels stay
+          // pearl-white across the dome, with a gentle directional falloff for the 3D curve.
+          const wrap = clamp(ndl * 0.5 + 0.5, 0, 1);          // half-Lambert: soft, no hard terminator
+          const hemi = clamp(vy * 0.5 + 0.5, 0, 1);           // sky fill from above
           const ndh = Math.max(0, vx * H[0] + vy * H[1] + vz * H[2]);
-          const sheen = Math.pow(ndh, 6) * (face.pent ? 0.16 : 0.12);
-          const spec = Math.pow(ndh, 42) * (face.pent ? 0.55 : 0.42);
-          // fresnel-ish rim darkening at the silhouette, plus bounce light on the lower-right rim
           const fres = Math.pow(1 - vz, 3);
           const lr = vx * 0.7314 + vy * -0.6820; // toward lower-right (screen), vy is up so -0.682
-          const bounce = Math.pow(1 - vz, 2.2) * smooth(-0.1, 0.9, lr) * 0.38;
-          const limb = 1 - fres * 0.42;
+          let shade, sheen, spec, bounce, limb;
+          if (face.pent) {
+            // rich matte charcoal: lifted enough that seams and curvature stay visible
+            shade = 0.62 + 0.50 * Math.pow(Math.max(0, ndl), 0.9) + 0.06 * hemi;
+            sheen = Math.pow(ndh, 6) * 0.14;
+            spec = Math.pow(ndh, 42) * 0.50;
+            bounce = Math.pow(1 - vz, 2.2) * smooth(-0.1, 0.9, lr) * 0.30;
+            limb = 1 - fres * 0.30;
+          } else {
+            shade = 0.80 + 0.17 * Math.pow(wrap, 1.3) + 0.04 * hemi;
+            sheen = Math.pow(ndh, 8) * 0.05;
+            spec = Math.pow(ndh, 48) * 0.30;
+            bounce = Math.pow(1 - vz, 2.2) * smooth(-0.1, 0.9, lr) * 0.10;
+            limb = 1 - fres * 0.16;
+          }
 
           let r = col[0] * shade * limb, g = col[1] * shade * limb, b = col[2] * shade * limb;
           r += 255 * (sheen + spec) + 120 * bounce; g += 252 * (sheen + spec) + 130 * bounce; b += 240 * (sheen + spec) + 150 * bounce;
@@ -459,7 +468,7 @@
             r *= 1 - groove * dark; g *= 1 - groove * dark; b *= 1 - groove * dark * 0.96;
             r *= 1 - occ * 0.12; g *= 1 - occ * 0.12; b *= 1 - occ * 0.12;
             // bevel catches the light more on the upper-left; approximate with ndl
-            const bev = lip * (0.10 + 0.22 * diff) * (face.pent ? 0.7 : 1);
+            const bev = lip * (0.10 + 0.22 * Math.max(0, ndl)) * (face.pent ? 0.7 : 1);
             r += 255 * bev; g += 252 * bev; b += 245 * bev;
             // stitch marks: periodic dots along the seam
             if (groove > 0.3) {
@@ -565,7 +574,7 @@
           if (sa <= 0.003) continue;
           // printed ink follows the surface light, and fades toward the limb with foreshortening
           const ndl = Math.max(0, vx * L[0] + vy * L[1] + vz * L[2]);
-          const lum = 0.42 + 0.62 * ndl;
+          const lum = 0.74 + 0.26 * Math.max(0, ndl); // print lit like the brightened panels
           const fade = smooth(0.985, 0.80, rr);
           const a = sa * fade;
           const di = (py * W + px) * 4;
@@ -611,7 +620,7 @@
         const gold = n === 7;
         // local lighting at the number position
         const vz = fore, ndl = Math.max(0, ux * rn * L[0] + uy * -rn * L[1] + vz * L[2]);
-        const lum = 0.70 + 0.30 * ndl;
+        const lum = 0.84 + 0.16 * ndl;
         ctx.save();
         ctx.translate(x, y);
         // compress along the radial direction
