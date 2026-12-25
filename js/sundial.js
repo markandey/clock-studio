@@ -641,6 +641,15 @@
   ];
 
   const URSA_MAJOR_LINES = [[0, 1], [1, 2], [2, 3], [3, 0], [3, 4], [4, 5], [5, 6]];
+  // Orion figure, indices into its star list:
+  // 0 Betelgeuse, 1 Bellatrix, 2 Meissa, 3 Mintaka, 4 Alnilam, 5 Alnitak, 6 Saiph, 7 Rigel
+  const ORION_LINES = [
+    [1, 0],          // shoulders: Bellatrix - Betelgeuse
+    [2, 1], [2, 0],  // head: Meissa to both shoulders
+    [1, 3], [0, 5],  // torso sides: shoulders down to the belt ends
+    [3, 4], [4, 5],  // belt: Mintaka - Alnilam - Alnitak
+    [3, 7], [5, 6],  // legs: Mintaka - Rigel, Alnitak - Saiph
+  ];
   const DUBHE_RA_DEG = 11.062 * 15;
 
   // Star projection: ang = ra - lst, screen point (cx + r*sin(ang), cy + r*cos(ang)).
@@ -1862,15 +1871,38 @@
         // Faded crisp point dots for the other 11 constellations (no lines, no labels, no glare)
         for (const c of CONSTELLATIONS) {
           if (c.name === "Ursa Major") continue;
+          const isOrion = c.name === "Orion";
           for (const st of c.stars) {
             const p = projectStar(st);
-            const dotR = clamp(1.65 - p.mag * 0.16, 0.85, 1.75);
-            const op = starVis * clamp(0.36 - p.mag * 0.035, 0.18, 0.36) * washFade(p.x, p.y);
+            const dotR = isOrion ? clamp(2.3 - p.mag * 0.2, 1.2, 2.3) : clamp(1.65 - p.mag * 0.16, 0.85, 1.75);
+            const op = starVis * (isOrion ? clamp(0.78 - p.mag * 0.05, 0.5, 0.78) : clamp(0.36 - p.mag * 0.035, 0.18, 0.36)) * washFade(p.x, p.y);
             if (op < 0.004) continue;
-            ctx.fillStyle = "rgba(195, 204, 218, " + op + ")";
+            ctx.fillStyle = (isOrion ? "rgba(226, 233, 244, " : "rgba(195, 204, 218, ") + op + ")";
             ctx.beginPath();
             ctx.arc(p.x, p.y, dotR, 0, Math.PI * 2);
             ctx.fill();
+          }
+        }
+
+        // Orion: thin tracing lines of the classic hourglass, belt and head; slightly clearer than
+        // the other background constellations, dimmer than Ursa Major. Crisp, no glare.
+        {
+          const orion = CONSTELLATIONS.find((c) => c.name === "Orion");
+          if (orion) {
+            const oPts = orion.stars.map(projectStar);
+            ctx.shadowBlur = 0;
+            ctx.lineWidth = 0.9;
+            ctx.lineCap = "round";
+            for (const [i, j] of ORION_LINES) {
+              const f = washFade((oPts[i].x + oPts[j].x) / 2, (oPts[i].y + oPts[j].y) / 2);
+              const op = 0.52 * starVis * f;
+              if (op < 0.004) continue;
+              ctx.strokeStyle = "rgba(206, 216, 232, " + op + ")";
+              ctx.beginPath();
+              ctx.moveTo(oPts[i].x, oPts[i].y);
+              ctx.lineTo(oPts[j].x, oPts[j].y);
+              ctx.stroke();
+            }
           }
         }
 
