@@ -1760,6 +1760,10 @@
       let delta = thetaTime - thetaRaw;
       delta = Math.atan2(Math.sin(delta), Math.cos(delta)); // -pi..pi
       const deltaDeg = delta * DEG;
+      // The fixed night ring is labeled 1..12 twice, so the same hour sits 180 degrees away.
+      // Measure the seasonal shift on the continuation side, beyond Polaris from Ursa Major.
+      const thetaFarRaw = thetaRaw + Math.PI;
+      const thetaFarTime = thetaTime + Math.PI;
 
       const lumeCol = mix3([214, 176, 96], [176, 255, 210], lume);
       const glowPx = lume * Math.max(4, R * 0.03);
@@ -1774,7 +1778,7 @@
         ctx.moveTo(cx, cy);
         const steps = Math.max(2, Math.ceil(Math.abs(delta) / (Math.PI / 48)));
         for (let i = 0; i <= steps; i++) {
-          const a = thetaRaw + delta * (i / steps);
+          const a = thetaFarRaw + delta * (i / steps);
           const p = starPoint(cx, cy, rim, a);
           ctx.lineTo(p.x, p.y);
         }
@@ -1824,7 +1828,7 @@
         ctx.beginPath();
         const steps = Math.max(2, Math.ceil(Math.abs(delta) / (Math.PI / 48)));
         for (let i = 0; i <= steps; i++) {
-          const a = thetaRaw + delta * (i / steps);
+          const a = thetaFarRaw + delta * (i / steps);
           const p = starPoint(cx, cy, arcR, a);
           if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
         }
@@ -1832,7 +1836,7 @@
         if (Math.abs(deltaDeg) >= 30) {
           const sgn = Math.sign(delta);
           for (let d = 15; d < Math.abs(deltaDeg) - 1; d += 15) {
-            const a = thetaRaw + sgn * d * RAD;
+            const a = thetaFarRaw + sgn * d * RAD;
             const p0 = starPoint(cx, cy, arcR - R * 0.012, a);
             const p1 = starPoint(cx, cy, arcR + R * 0.012, a);
             ctx.beginPath();
@@ -1845,7 +1849,7 @@
       {
         const shown = Math.abs(deltaDeg) < 0.5 ? 0 : deltaDeg;
         const label = (shown > 0 ? "+" : shown < 0 ? "\u2212" : "") + Math.abs(Math.round(shown)) + "\u00b0";
-        const midA = thetaRaw + delta / 2;
+        const midA = thetaFarRaw + delta / 2;
         const lr = Math.abs(delta) > 0.35 ? arcR + R * 0.045 : arcR + R * 0.05;
         const lp = starPoint(cx, cy, Math.abs(delta) > 2.6 ? arcR * 0.62 : lr, midA);
         const fs = Math.max(9, Math.round(R * 0.040));
@@ -1860,8 +1864,8 @@
       }
 
       // 5. Corrected time line from the pole to the fixed ring, with glowing arrowhead.
-      const tip = starPoint(cx, cy, rim, thetaTime);
-      const dirx = Math.sin(thetaTime), diry = Math.cos(thetaTime);
+      const tip = starPoint(cx, cy, rim, thetaFarTime);
+      const dirx = Math.sin(thetaFarTime), diry = Math.cos(thetaFarTime);
       const tLen = Math.max(9, R * 0.055);
       const tWid = tLen * 0.46;
       const tBaseX = tip.x - dirx * tLen, tBaseY = tip.y - diry * tLen;
