@@ -354,12 +354,116 @@
       }
     }
     g.putImageData(img, 0, 0);
+    paintBoldMarkings(g, name);
+    return c;
+  }
+
+
+  /* ---------------- bold generated markings (make rotation obvious) ---------------- */
+  // Longitude difference in degrees, wrapped to [-180, 180].
+  function dLon(a, b) { let d = mod(a - b + 180, 360) - 180; return d; }
+  // Paint an elliptical spot centred at (lon, lat) in degrees; radii in degrees. Wraps across the date line.
+  function spot(g, lon, lat, rx, ry, fill, rot) {
+    for (const off of [-TEX_W, 0, TEX_W]) {
+      g.save();
+      g.translate(lonX(lon) + off, latY(lat));
+      if (rot) g.rotate(rot);
+      g.beginPath();
+      g.ellipse(0, 0, rx / 360 * TEX_W, ry / 180 * TEX_H, 0, 0, TAU);
+      g.fillStyle = fill;
+      g.fill();
+      g.restore();
+    }
+  }
+  function paintBoldMarkings(g, name) {
+    if (name === "Mercury") {
+      // dark maria blotches, bright highlands and one bright rayed crater
+      const dark = [[-140, 20, 34, 20], [-60, -25, 28, 18], [30, 35, 26, 16], [110, -10, 36, 22], [170, 40, 22, 14], [-10, -50, 24, 12]];
+      for (const [lo, la, rx, ry] of dark) spot(g, lo, la, rx, ry, "rgba(70,72,84,0.78)");
+      const bright = [[-100, -5, 18, 12], [70, 10, 20, 12], [150, -40, 16, 10], [-20, 55, 18, 9]];
+      for (const [lo, la, rx, ry] of bright) spot(g, lo, la, rx, ry, "rgba(245,246,250,0.70)");
+      // rayed crater: bright centre with rays
+      const rl = -30, ra = 5;
+      g.save(); g.strokeStyle = "rgba(255,255,255,0.75)"; g.lineWidth = 3;
+      for (let k = 0; k < 10; k++) {
+        const a = k / 10 * TAU;
+        g.beginPath(); g.moveTo(lonX(rl), latY(ra));
+        g.lineTo(lonX(rl) + Math.cos(a) * 34, latY(ra) + Math.sin(a) * 30); g.stroke();
+      }
+      g.restore();
+      spot(g, rl, ra, 7, 7, "rgba(255,255,255,0.95)");
+    } else if (name === "Venus") {
+      // bold swirling V-shaped (chevron) cloud streaks, bright ivory over deep amber
+      g.lineCap = "round";
+      for (let k = 0; k < 6; k++) {
+        const lon0 = -180 + k * 60 + 15;
+        for (const [w, col] of [[16, "rgba(150,78,8,0.55)"], [9, "rgba(255,250,225,0.88)"]]) {
+          for (const off of [-TEX_W, 0, TEX_W]) {
+            g.beginPath();
+            const x0 = lonX(lon0) + off;
+            g.moveTo(x0 - 46, latY(62));
+            g.quadraticCurveTo(x0 - 10, latY(20), x0 + 26, latY(0));
+            g.quadraticCurveTo(x0 - 10, latY(-20), x0 - 46, latY(-62));
+            g.strokeStyle = col; g.lineWidth = w; g.stroke();
+          }
+        }
+      }
+    } else if (name === "Mars") {
+      const dark = [[-70, -15, 30, 16], [20, 20, 26, 14], [100, -25, 34, 16], [160, 10, 22, 14], [-150, 30, 24, 12]];
+      for (const [lo, la, rx, ry] of dark) spot(g, lo, la, rx, ry, "rgba(72,26,18,0.80)");
+      const light = [[-20, -35, 20, 12], [60, -5, 18, 12], [140, 35, 18, 10], [-120, -40, 18, 10]];
+      for (const [lo, la, rx, ry] of light) spot(g, lo, la, rx, ry, "rgba(255,196,110,0.78)");
+      // crisp polar caps
+      g.fillStyle = "rgba(255,255,255,0.96)";
+      g.fillRect(0, 0, TEX_W, latY(76));
+      g.fillRect(0, latY(-74), TEX_W, TEX_H - latY(-74));
+    } else if (name === "Jupiter") {
+      // Great Red Spot made bolder + white and dark storm ovals + eddies along the bands
+      spot(g, -55, -22, 20, 10, "rgba(200,36,20,1)");
+      spot(g, -55, -22, 12, 6, "rgba(245,100,62,1)");
+      const ovals = [[40, -33, 12, 6, "rgba(255,255,250,0.95)"], [140, -33, 10, 5, "rgba(255,255,250,0.95)"],
+                     [-150, 18, 13, 6, "rgba(110,40,22,0.90)"], [90, 30, 12, 5, "rgba(255,250,235,0.92)"],
+                     [10, 8, 14, 4, "rgba(120,46,24,0.85)"], [-110, -8, 16, 4, "rgba(255,255,245,0.85)"]];
+      for (const [lo, la, rx, ry, col] of ovals) spot(g, lo, la, rx, ry, col);
+    } else if (name === "Saturn") {
+      const ovals = [[-120, 10, 30, 9, "rgba(255,253,236,0.98)"], [-40, -16, 26, 9, "rgba(128,70,14,0.92)"],
+                     [50, 20, 28, 9, "rgba(255,252,228,0.98)"], [130, -4, 32, 8, "rgba(140,78,16,0.90)"],
+                     [-160, -30, 22, 8, "rgba(255,255,245,0.95)"], [0, 36, 24, 8, "rgba(140,80,18,0.85)"]];
+      for (const [lo, la, rx, ry, col] of ovals) spot(g, lo, la, rx, ry, col);
+    } else if (name === "Uranus") {
+      // crisp bright storm spot and band streaks (in body latitude; the globe is drawn with the axis tilted)
+      spot(g, 20, 20, 24, 14, "rgba(245,255,255,0.98)");
+      spot(g, 20, 20, 13, 8, "rgba(255,255,255,1)");
+      spot(g, -140, -20, 22, 12, "rgba(8,96,140,0.85)");
+      spot(g, 150, 5, 22, 4, "rgba(235,255,255,0.70)");
+      spot(g, -60, 45, 26, 4, "rgba(230,255,255,0.65)");
+    } else if (name === "Neptune") {
+      spot(g, 40, -18, 26, 14, "rgba(2,6,48,0.98)");
+      spot(g, 40, -18, 14, 7, "rgba(4,12,70,0.98)");
+      const clouds = [[-60, -40, 34, 6], [120, -30, 30, 5.5], [-150, 20, 32, 6], [10, 35, 26, 5], [80, 6, 22, 5]];
+      for (const [lo, la, rx, ry] of clouds) spot(g, lo, la, rx, ry, "rgba(235,245,255,0.92)");
+    }
+  }
+
+  function buildSunTexture() {
+    const c = makeCanvas(TEX_W, TEX_H), g = c.getContext("2d");
+    const img = g.createImageData(TEX_W, TEX_H), d = img.data;
+    for (let y = 0; y < TEX_H; y++) for (let x = 0; x < TEX_W; x++) {
+      const n = cyl(x / TEX_W, y / TEX_H, 10, 51, 3) - 0.5;
+      const i = (y * TEX_W + x) * 4;
+      d[i] = clamp(255 + n * 30, 0, 255); d[i + 1] = clamp(196 + n * 50, 0, 255); d[i + 2] = clamp(80 + n * 60, 0, 255); d[i + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    // subtle dark sunspot groups and bright active regions (faculae)
+    const spots = [[-120, 15, 9], [-112, 12, 6], [20, -18, 10], [28, -15, 5], [140, 22, 7], [-40, -8, 5]];
+    for (const [lo, la, r] of spots) { spot(g, lo, la, r * 1.6, r * 1.6, "rgba(200,90,20,0.55)"); spot(g, lo, la, r, r, "rgba(90,30,6,0.85)"); }
+    for (const [lo, la, rx, ry] of [[-90, 20, 18, 7], [50, -22, 20, 7], [160, 10, 14, 6], [-10, 30, 16, 6]]) spot(g, lo, la, rx, ry, "rgba(255,250,210,0.55)");
     return c;
   }
 
   const textures = {};
   function textureFor(name) {
-    if (!textures[name]) textures[name] = name === "Earth" ? buildEarthTexture() : buildGenericTexture(name);
+    if (!textures[name]) textures[name] = name === "Earth" ? buildEarthTexture() : name === "Sun" ? buildSunTexture() : buildGenericTexture(name);
     return textures[name];
   }
 
@@ -370,68 +474,148 @@
 
   // Render a lit sphere. light = unit vector toward the Sun in ecliptic coords.
   // opts: rot (texture rotation, deg), clouds (bool), tilt ignored.
-  function renderSphere(name, size, light, rotDeg) {
-    const c = makeCanvas(size, size), g = c.getContext("2d");
-    const img = g.createImageData(size, size), d = img.data;
-    const tex = textureFor(name);
-    const base = name === "Earth" ? tex.base : tex;
-    const bd = base.getContext("2d").getImageData(0, 0, TEX_W, TEX_H).data;
-    const cd = name === "Earth" ? tex.clouds.getContext("2d").getImageData(0, 0, TEX_W, TEX_H).data : null;
+  // Sidereal rotation periods in hours; negative = retrograde spin (Venus, Uranus).
+  const SPIN_HOURS = {
+    Sun: 25.38 * 24, Mercury: 58.65 * 24, Venus: -243.02 * 24, Earth: 23.934, Mars: 24.623,
+    Jupiter: 9.925, Saturn: 10.656, Uranus: -17.24, Neptune: 16.11,
+  };
+  // Body spin angle (deg) at Julian date jd, measured from J2000.0.
+  function spinAngle(name, jd) {
+    const hours = (jd - 2451545.0) * 24;
+    return mod(hours / SPIN_HOURS[name] * 360, 360);
+  }
+  // Uranus spins on its side: axial tilt ~98°, pole lying close to the ecliptic plane.
+  const URANUS_TILT = 98 * RAD;
+  const URANUS_POLE_LON = 255 * RAD; // arbitrary but fixed direction of the pole in the ecliptic
+
+  // Per-pixel geometry of a sphere of a given size: independent of rotation and (for lighting) cheap to reuse.
+  const geomCache = new Map();
+  function sphereGeometry(name, size) {
+    const key = name + ":" + size;
+    let G = geomCache.get(key);
+    if (G) return G;
     const R0 = size / 2;
-    const sample = (data, u, v, out) => {
+    const idx = [], lon0 = [], vv = [], exA = [], eyA = [], ezA = [], alpha = [], nzA = [];
+    const tilt = name === "Uranus" ? URANUS_TILT : 0;
+    // pole axis and two equatorial basis vectors for the body frame
+    let P, E1, E2;
+    if (tilt) {
+      const pl = URANUS_POLE_LON;
+      P = [Math.sin(tilt) * Math.cos(pl), Math.sin(tilt) * Math.sin(pl), Math.cos(tilt)];
+      E1 = [-Math.sin(pl), Math.cos(pl), 0];
+      E2 = [P[1] * E1[2] - P[2] * E1[1], P[2] * E1[0] - P[0] * E1[2], P[0] * E1[1] - P[1] * E1[0]];
+    }
+    for (let py = 0; py < size; py++) {
+      for (let px = 0; px < size; px++) {
+        const dx = (px + 0.5 - R0) / (R0 - 1);
+        const dy = (py + 0.5 - R0) / (R0 - 1);
+        const rr = dx * dx + dy * dy;
+        const edge = (1 - Math.sqrt(rr)) * (R0 - 1);
+        if (edge < -1) continue;
+        const nx = dx, nyUp = -dy;
+        const nz = Math.sqrt(Math.max(0, 1 - Math.min(1, rr)));
+        const ex = nx;
+        const ey = nyUp * SIN_EL - nz * COS_EL;
+        const ez = nyUp * COS_EL + nz * SIN_EL;
+        let lon, lat;
+        if (tilt) {
+          const bz = ex * P[0] + ey * P[1] + ez * P[2];
+          const b1 = ex * E1[0] + ey * E1[1] + ez * E1[2];
+          const b2 = ex * E2[0] + ey * E2[1] + ez * E2[2];
+          lon = Math.atan2(b2, b1) * DEG;
+          lat = Math.asin(clamp(bz, -1, 1)) * DEG;
+        } else {
+          lon = Math.atan2(ey, ex) * DEG;
+          lat = Math.asin(clamp(ez, -1, 1)) * DEG;
+        }
+        idx.push((py * size + px) * 4);
+        lon0.push(lon); vv.push((90 - lat) / 180);
+        exA.push(ex); eyA.push(ey); ezA.push(ez); nzA.push(nz);
+        alpha.push(Math.round(255 * clamp(edge + 0.5, 0, 1)));
+      }
+    }
+    G = { size, n: idx.length, idx: Int32Array.from(idx), lon0: Float32Array.from(lon0), vv: Float32Array.from(vv),
+      ex: Float32Array.from(exA), ey: Float32Array.from(eyA), ez: Float32Array.from(ezA), nz: Float32Array.from(nzA), alpha: Uint8ClampedArray.from(alpha) };
+    if (geomCache.size > 40) geomCache.clear();
+    geomCache.set(key, G);
+    return G;
+  }
+
+  const texData = {};
+  function texPixels(name) {
+    if (!texData[name]) {
+      const tex = textureFor(name);
+      const base = name === "Earth" ? tex.base : tex;
+      texData[name] = { bd: base.getContext("2d").getImageData(0, 0, TEX_W, TEX_H).data,
+        cd: name === "Earth" ? tex.clouds.getContext("2d").getImageData(0, 0, TEX_W, TEX_H).data : null };
+    }
+    return texData[name];
+  }
+  const spritePool = new Map();
+
+  // Render a lit sphere with surface markings rotated by rotDeg about the body's spin axis.
+  // The Sun is self-luminous: limb darkening only, no terminator.
+  function renderSphere(name, size, light, rotDeg) {
+    const G = sphereGeometry(name, size);
+    let pool = spritePool.get(name);
+    if (!pool || pool.c.width !== size) {
+      const c = makeCanvas(size, size), g = c.getContext("2d");
+      pool = { c, g, img: g.createImageData(size, size) };
+      spritePool.set(name, pool);
+    }
+    const d = pool.img.data;
+    d.fill(0);
+    const tp = texPixels(name);
+    const bd = tp.bd, cd = tp.cd;
+    const isSun = name === "Sun";
+    const amb = 0.30;
+    const rotU = rotDeg / 360;
+    for (let k = 0; k < G.n; k++) {
+      const i = G.idx[k];
+      let u = (G.lon0[k] + 180) / 360 - rotU;
+      u -= Math.floor(u);
+      const v = G.vv[k];
+      // bilinear sample
       let fx = u * TEX_W - 0.5, fy = v * TEX_H - 0.5;
       const x0 = Math.floor(fx), y0 = Math.floor(fy);
       const tx = fx - x0, ty = fy - y0;
       const xa = mod(x0, TEX_W), xb = mod(x0 + 1, TEX_W);
-      const ya = clamp(y0, 0, TEX_H - 1), yb = clamp(y0 + 1, 0, TEX_H - 1);
-      for (let k = 0; k < 4; k++) {
-        const p00 = data[(ya * TEX_W + xa) * 4 + k], p10 = data[(ya * TEX_W + xb) * 4 + k];
-        const p01 = data[(yb * TEX_W + xa) * 4 + k], p11 = data[(yb * TEX_W + xb) * 4 + k];
-        out[k] = lerp(lerp(p00, p10, tx), lerp(p01, p11, tx), ty);
+      const ya = fy < 0 ? 0 : y0 > TEX_H - 1 ? TEX_H - 1 : y0;
+      const yb = Math.min(TEX_H - 1, ya + 1);
+      const r0 = (ya * TEX_W) * 4, r1 = (yb * TEX_W) * 4;
+      const w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty), w01 = (1 - tx) * ty, w11 = tx * ty;
+      let r = bd[r0 + xa * 4] * w00 + bd[r0 + xb * 4] * w10 + bd[r1 + xa * 4] * w01 + bd[r1 + xb * 4] * w11;
+      let gg = bd[r0 + xa * 4 + 1] * w00 + bd[r0 + xb * 4 + 1] * w10 + bd[r1 + xa * 4 + 1] * w01 + bd[r1 + xb * 4 + 1] * w11;
+      let b = bd[r0 + xa * 4 + 2] * w00 + bd[r0 + xb * 4 + 2] * w10 + bd[r1 + xa * 4 + 2] * w01 + bd[r1 + xb * 4 + 2] * w11;
+      if (cd) {
+        let uc = u + 0.013; uc -= Math.floor(uc);
+        let cx0f = uc * TEX_W - 0.5;
+        const cx0 = Math.floor(cx0f), ctx_ = cx0f - cx0;
+        const ca0 = mod(cx0, TEX_W), cb0 = mod(cx0 + 1, TEX_W);
+        const c00 = (1 - ctx_) * (1 - ty), c10 = ctx_ * (1 - ty), c01 = (1 - ctx_) * ty, c11 = ctx_ * ty;
+        const cr = cd[r0 + ca0 * 4] * c00 + cd[r0 + cb0 * 4] * c10 + cd[r1 + ca0 * 4] * c01 + cd[r1 + cb0 * 4] * c11;
+        const cg = cd[r0 + ca0 * 4 + 1] * c00 + cd[r0 + cb0 * 4 + 1] * c10 + cd[r1 + ca0 * 4 + 1] * c01 + cd[r1 + cb0 * 4 + 1] * c11;
+        const cb = cd[r0 + ca0 * 4 + 2] * c00 + cd[r0 + cb0 * 4 + 2] * c10 + cd[r1 + ca0 * 4 + 2] * c01 + cd[r1 + cb0 * 4 + 2] * c11;
+        const cal = (cd[r0 + ca0 * 4 + 3] * c00 + cd[r0 + cb0 * 4 + 3] * c10 + cd[r1 + ca0 * 4 + 3] * c01 + cd[r1 + cb0 * 4 + 3] * c11) / 255 * 0.92;
+        r = lerp(r, cr, cal); gg = lerp(gg, cg, cal); b = lerp(b, cb, cal);
       }
-    };
-    const t = [0, 0, 0, 0], tc = [0, 0, 0, 0];
-    const amb = 0.30; // night side dimmed but still shows each planet's colour
-    for (let py = 0; py < size; py++) {
-      for (let px = 0; px < size; px++) {
-        const idx = (py * size + px) * 4;
-        const dx = (px + 0.5 - R0) / (R0 - 1);
-        const dy = (py + 0.5 - R0) / (R0 - 1);
-        const rr = dx * dx + dy * dy;
-        const edge = (1 - Math.sqrt(rr)) * (R0 - 1); // pixels inside limb
-        if (edge < -1) continue;
-        const nx = dx, nyUp = -dy;
-        const nz = Math.sqrt(Math.max(0, 1 - Math.min(1, rr)));
-        // view -> ecliptic
-        const ex = nx;
-        const ey = nyUp * SIN_EL - nz * COS_EL;
-        const ez = nyUp * COS_EL + nz * SIN_EL;
-        const mu = ex * light[0] + ey * light[1] + ez * light[2];
+      let shade;
+      if (isSun) {
+        shade = 0.55 + 0.45 * Math.pow(G.nz[k], 0.55); // limb darkening
+      } else {
+        const mu = G.ex[k] * light[0] + G.ey[k] * light[1] + G.ez[k] * light[2];
         const lit = smooth(-0.08, 0.10, mu);
-        const diffuse = Math.max(0, mu);
-        // body longitude/latitude (north = +ecliptic z)
-        const lon = Math.atan2(ey, ex) * DEG - rotDeg;
-        const lat = Math.asin(clamp(ez, -1, 1)) * DEG;
-        const u = mod(lon + 180, 360) / 360, v = (90 - lat) / 180;
-        sample(bd, u, v, t);
-        let r = t[0], gg = t[1], b = t[2];
-        if (cd) {
-          sample(cd, mod(u + 0.013, 1), v, tc);
-          const ca = (tc[3] / 255) * 0.92;
-          r = lerp(r, 255, ca); gg = lerp(gg, 255, ca); b = lerp(b, 255, ca);
-        }
-        // shading: day side bright with gentle limb falloff, night side deep shadow
+        const diffuse = mu > 0 ? mu : 0;
         const day = 0.62 + 0.42 * Math.pow(diffuse, 0.7);
-        const shade = lerp(amb, day, lit);
-        // subtle specular for a glossy 3D feel on the sunlit limb
-        d[idx] = r * shade;
-        d[idx + 1] = gg * shade;
-        d[idx + 2] = b * shade;
-        d[idx + 3] = Math.round(255 * clamp(edge + 0.5, 0, 1));
+        shade = lerp(amb, day, lit);
       }
+      d[i] = r * shade;
+      d[i + 1] = gg * shade;
+      d[i + 2] = b * shade;
+      d[i + 3] = G.alpha[k];
     }
-    g.putImageData(img, 0, 0);
-    return c;
+    pool.g.putImageData(pool.img, 0, 0);
+    return pool.c;
   }
 
   // Moon: NASA near-side photo with Earth-view phase shading (waxing lit on the right).
@@ -644,16 +828,12 @@
 
     sprite(name, radiusPx, light, rotDeg) {
       const size = Math.max(12, Math.ceil(radiusPx * 2 * this.dpr) + 2);
-      const lq = light.map((v) => Math.round(v * 40) / 40).join(",");
-      const rq = name === "Earth" ? Math.round(rotDeg / 3) * 3 : 0;
+      const lq = name === "Sun" ? "sun" : light.map((v) => Math.round(v * 40) / 40).join(",");
+      const rq = Math.round(mod(rotDeg, 360) * 2) / 2; // 0.5° steps: smooth, and cacheable between frames
       const key = name + ":" + size + ":" + lq + ":" + rq;
-      let s = this.sprites.get(key);
-      if (!s) {
-        s = renderSphere(name, size, light, rq);
-        if (this.sprites.size > 80) this.sprites.clear();
-        this.sprites.set(key, s);
-      }
-      return s;
+      void key;
+      // renderSphere reuses a per-body canvas that is drawn immediately by the caller.
+      return renderSphere(name, size, light || [0, 0, 1], rq);
     },
 
     /* ---------- frame ---------- */
@@ -670,6 +850,7 @@
 
       const sys = computeSystem(t.date);
       this.lastSys = sys;
+      this.sunJd = sys.jd;
       const { cx, cy, R, Ri, Ro } = this;
 
       ctx.save();
@@ -735,6 +916,9 @@
       const lon = {};
       for (const p of sys.planets) lon[p.name] = +p.lon.toFixed(3);
       this.canvas.dataset.longitudes = JSON.stringify(lon);
+      const spins = {};
+      for (const n of Object.keys(SPIN_HOURS)) spins[n] = +spinAngle(n, sys.jd).toFixed(2);
+      this.canvas.dataset.spin = JSON.stringify(spins);
       this.canvas.dataset.moon = sys.moon.phase + " " + Math.round(sys.moon.illum * 100) + "% elong " + sys.moon.elong.toFixed(2);
     },
 
@@ -772,6 +956,10 @@
       const pg = ctx.createRadialGradient(cx - rs * 0.15, cy - rs * 0.15, rs * 0.05, cx, cy, rs);
       pg.addColorStop(0, "#fffdf2"); pg.addColorStop(0.35, "#ffe9a0"); pg.addColorStop(0.7, "#ffb43c"); pg.addColorStop(0.92, "#f27a14"); pg.addColorStop(1, "#c8500a");
       ctx.fillStyle = pg; ctx.fillRect(cx - rs, cy - rs, rs * 2, rs * 2);
+      const sunSpr = this.sprite("Sun", rs, null, spinAngle("Sun", this.sunJd || 2451545.0));
+      ctx.globalAlpha = 0.92;
+      ctx.drawImage(sunSpr, cx - rs, cy - rs, rs * 2, rs * 2);
+      ctx.globalAlpha = 1;
       // granulation
       for (let i = 0; i < 70; i++) {
         const a = hash(i * 3.3) * TAU, rr = Math.sqrt(hash(i * 7.7)) * rs * 0.95;
@@ -796,7 +984,7 @@
     drawPlanet(ctx, b, sys) {
       const R = this.R;
       const light = this.lightFor(b);
-      const rot = b.name === "Earth" ? sys.gmst : 0;
+      const rot = spinAngle(b.name, sys.jd);
       const spr = this.sprite(b.name, b.r, light, rot);
       // soft atmosphere glow
       const glowCol = { Earth: "rgba(70,150,255,0.35)", Venus: "rgba(255,200,90,0.30)", Uranus: "rgba(90,230,240,0.28)", Neptune: "rgba(60,110,255,0.32)", Mars: "rgba(255,90,50,0.18)", Jupiter: "rgba(255,190,120,0.18)", Saturn: "rgba(255,210,120,0.20)" }[b.name];
