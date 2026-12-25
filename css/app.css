@@ -675,3 +675,8 @@ body[data-zen="1"] .sd-footer {
 .face-soccer { overflow: hidden; }
 .soccer-wrap { position: absolute; inset: 0; }
 .soccer-canvas { width: 100%; height: 100%; display: block; }
+
+/* ---------- Volleyball Player watch face ---------- */
+.face-volleyball { overflow: hidden; }
+.vb-wrap { position: absolute; inset: 0; }
+.vb-canvas { width: 100%; height: 100%; display: block; }
