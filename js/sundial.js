@@ -1326,7 +1326,7 @@
       const shadowStrength = (fx ? fx.shadow : smootherstep(-1, 8, astro.altDeg)) * poleLift;
       if (shadowStrength > 0.003 && sunZ > 0.0005) {
         const sTip = projectShadowPt([tipX, tipY, tipZ], sunX, sunY, sunZ);
-        const p0 = cam.project(0, 0, 0);
+        const p0 = { x: cx, y: cy };
         const p1 = cam.project(sTip[0], sTip[1], 0);
 
         const sdx = p1.x - p0.x, sdy = p1.y - p0.y;
@@ -1365,74 +1365,45 @@
         ctx.restore();
       }
 
-      // 2. Turned Circular Antique Brass Base Collar at center
-      const pBase = cam.project(0, 0, 0);
-      const collarR = R * 0.036; // slim turned collar for the thin precision pin
-      // Subtle ambient occlusion under base collar
-      ctx.fillStyle = "rgba(18, 14, 10, 0.36)";
+      // 2. Top-down brass pin: slim circular collar + centered pinhead at (cx, cy). No tilted rod.
+      const collarR = R * 0.028;
+      const pinR = Math.max(2.4, R * 0.0125); // pinhead sized to the thin shadow
+      // Soft contact shadow, centered so it does not read as a second stick.
+      ctx.fillStyle = "rgba(18, 14, 10, " + (0.28 * (1 - 0.55 * poleDark)) + ")";
       ctx.beginPath();
-      ctx.arc(pBase.x - sunX * 2.5, pBase.y + sunY * 2.5, collarR * 1.14, 0, Math.PI * 2);
+      ctx.arc(cx, cy, collarR * 1.12, 0, Math.PI * 2);
       ctx.fill();
 
       const cGrad = ctx.createRadialGradient(
-        pBase.x + sunX * collarR * 0.4, pBase.y - sunY * collarR * 0.4, collarR * 0.1,
-        pBase.x, pBase.y, collarR
+        cx + sunX * collarR * 0.28, cy - sunY * collarR * 0.28, collarR * 0.15,
+        cx, cy, collarR
       );
-      cGrad.addColorStop(0, shade("#f0d38c"));
-      cGrad.addColorStop(0.55, shade("#a98240"));
+      cGrad.addColorStop(0, shade("#e6c57a"));
+      cGrad.addColorStop(0.62, shade("#a98240"));
       cGrad.addColorStop(1, shade("#553e1b"));
       ctx.fillStyle = cGrad;
       ctx.beginPath();
-      ctx.arc(pBase.x, pBase.y, collarR, 0, Math.PI * 2);
+      ctx.arc(cx, cy, collarR, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = "rgba(38, 26, 12, 0.7)";
-      ctx.lineWidth = 1.0;
+      ctx.strokeStyle = "rgba(38, 26, 12, " + (0.7 * (1 - 0.35 * poleDark)) + ")";
+      ctx.lineWidth = 0.9;
       ctx.stroke();
 
-      // 3. Sleek 3D Cylindrical Brushed-Brass Pole rising out of the center along the polar axis
-      const pTip = cam.project(tipX, tipY, tipZ);
-      const dx = pTip.x - pBase.x, dy = pTip.y - pBase.y;
-      const len = Math.max(1, Math.hypot(dx, dy));
-      const nx = -dy / len, ny = dx / len; // perpendicular to pole shaft on screen
-      const rBase = R * 0.0125; // ~48% thinner shaft
-      const rTip = R * 0.0099 * pTip.k;
-
-      // Cross-sectional metallic cylinder gradient shifted by sun direction
-      const sunSide = clamp(nx * sunX - ny * sunY, -0.7, 0.7);
-      const g0x = pBase.x - nx * rBase, g0y = pBase.y - ny * rBase;
-      const g1x = pBase.x + nx * rBase, g1y = pBase.y + ny * rBase;
-      const poleGrad = ctx.createLinearGradient(g0x, g0y, g1x, g1y);
-      const hiStop = clamp(0.5 + sunSide * 0.38, 0.18, 0.82);
-      const dLit = lerp(1.0, 0.36, poleDark);
-      poleGrad.addColorStop(0, "rgb(" + Math.round(78 * dLit) + "," + Math.round(58 * dLit) + "," + Math.round(28 * dLit) + ")");
-      poleGrad.addColorStop(hiStop, "rgb(" + Math.min(255, Math.round((248 + goldenFactor * 10) * dLit)) + "," + Math.round(220 * dLit) + "," + Math.round(146 * dLit) + ")");
-      poleGrad.addColorStop(1, "rgb(" + Math.round(92 * dLit) + "," + Math.round(68 * dLit) + "," + Math.round(34 * dLit) + ")");
-
-      ctx.fillStyle = poleGrad;
-      ctx.beginPath();
-      ctx.moveTo(pBase.x - nx * rBase, pBase.y - ny * rBase);
-      ctx.lineTo(pBase.x + nx * rBase, pBase.y + ny * rBase);
-      ctx.lineTo(pTip.x + nx * rTip, pTip.y + ny * rTip);
-      ctx.lineTo(pTip.x - nx * rTip, pTip.y - ny * rTip);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = "rgba(36, 24, 10, 0.55)";
-      ctx.lineWidth = 0.85;
-      ctx.stroke();
-
-      // Hemispherical Brass Finial Cap at the tip of the pole
-      const finR = rTip * 1.15;
+      // 3. Raised metallic pinhead, perfectly centered (looking straight down the vertical pin).
       const fGrad = ctx.createRadialGradient(
-        pTip.x + sunX * finR * 0.4, pTip.y - sunY * finR * 0.4, finR * 0.1,
-        pTip.x, pTip.y, finR
+        cx + sunX * pinR * 0.35, cy - sunY * pinR * 0.35, pinR * 0.08,
+        cx, cy, pinR
       );
-      fGrad.addColorStop(0, shade("#fff5d2"));
-      fGrad.addColorStop(0.5, shade("#d8ac5c"));
-      fGrad.addColorStop(1, shade("#6b4f22"));
+      fGrad.addColorStop(0, shade("#fff6d6"));
+      fGrad.addColorStop(0.45, shade("#e0b45e"));
+      fGrad.addColorStop(1, shade("#6a4c1e"));
       ctx.fillStyle = fGrad;
       ctx.beginPath();
-      ctx.arc(pTip.x, pTip.y, finR, 0, Math.PI * 2);
+      ctx.arc(cx, cy, pinR, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = "rgba(48, 32, 12, " + (0.55 * (1 - 0.3 * poleDark)) + ")";
+      ctx.lineWidth = 0.7;
+      ctx.stroke();
     },
 
 
