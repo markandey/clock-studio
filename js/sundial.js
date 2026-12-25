@@ -209,7 +209,7 @@
       Math.sin(sunDec) * Math.cos(dec) - Math.cos(sunDec) * Math.sin(dec) * Math.cos(sunRa - ra));
     // Parallactic angle: rotates celestial north toward the zenith
     const q = Math.atan2(Math.sin(H), Math.tan(phi) * Math.cos(dec) - Math.sin(dec) * Math.cos(H));
-    return { altDeg: altTopo, azDeg, illum, elong, waxing: elong < 180, chi, q, distKm, lonDeg: lon, latDeg: lat,
+    return { raDeg: mod(ra * DEG, 360), decDeg: dec * DEG, altDeg: altTopo, azDeg, illum, elong, waxing: elong < 180, chi, q, distKm, lonDeg: lon, latDeg: lat,
       sunAzDeg: astro.azDeg, sunAltDeg: astro.altDeg };
   }
 
@@ -1254,8 +1254,7 @@
         ctx.lineWidth = 1.0;
         ctx.stroke();
 
-        const mid = localClockMidnight(t.date);
-        const angMid = pointerAng(computeAstronomy(mid, this.loc.lat, this.loc.lon).lstDeg);
+        const angMid = this.fixedNightRingAngle(t);
         // Day: dimmed matte muted ink (~38% contrast, zero glow). Night: Super-LumiNova phosphor glow.
         // Day engraving colour adapts to the ring: muted on the daytime slate, faint on the night slate.
         const tickMajor = mix3([150, 146, 136], [200, 255, 224], lume);
@@ -1630,6 +1629,32 @@
     },
 
     // Clean high-resolution astronomical Moon emblem on the outer bezel rim at the Moon's true azimuth.
+    // Fixed night hour ring: calibrated once per year so that on Jan 1 at 00:00 local time
+    // (location zone) the raw Ursa Major pointer sits on hour 0. Never rotates with time or date.
+    fixedNightRingAngle(t) {
+      const year = t.date.getFullYear();
+      const key = year + ":" + this.loc.lat.toFixed(3) + ":" + this.loc.lon.toFixed(3);
+      if (this._fixedRingKey === key) return this._fixedRingAng;
+      let jan1;
+      if (window.SUNDIAL_ASTRO && window.SUNDIAL_ASTRO.zonedTimeToMs) {
+        jan1 = new Date(window.SUNDIAL_ASTRO.zonedTimeToMs(year, 1, 1, 0, 0, 0, 0));
+      } else {
+        jan1 = new Date(year, 0, 1, 0, 0, 0, 0);
+      }
+      this._fixedRingKey = key;
+      this._fixedRingAng = pointerAng(computeAstronomy(jan1, this.loc.lat, this.loc.lon).lstDeg);
+      return this._fixedRingAng;
+    },
+
+    // Local clock time (location zone) in hours, 0..24.
+    localClockHours(t) {
+      if (window.SUNDIAL_ASTRO && window.SUNDIAL_ASTRO.partsForActiveZone) {
+        const p = window.SUNDIAL_ASTRO.partsForActiveZone(t.date.getTime());
+        return p.h + p.m / 60 + p.s / 3600;
+      }
+      return t.date.getHours() + t.date.getMinutes() / 60 + t.date.getSeconds() / 3600;
+    },
+
     drawMoonMarker(ctx, cam, moon, fx) {
       const { cx, cy, R } = cam;
       const nightIn = fx.moon;
@@ -1640,15 +1665,34 @@
       loadMoonPhoto();
       if (!moonPhoto && moonPhotoState === "error" && !this.moonTex) this.moonTex = createMoonTexture(1024);
 
-      const dx = Math.sin(moon.azDeg * RAD);
-      const dy = Math.cos(moon.azDeg * RAD);
-      const rr = R * 0.995;
-      const mx = cx + dx * rr;
-      const my = cy - dy * rr;
-      const discR = Math.max(7.2, R * 0.050);
+      // Place the Moon inside the sky dome at its true equatorial position, using the same polar
+      // projection as the 12 constellations: ang = RA - LST, radius from declination.
+      const apertureR = 0.77;
+      const apR = R * apertureR;
+      const discR = Math.max(5.6, R * 0.036);
+      const maxStarR = apR * 0.93;
+      const rNorm = clamp((90 - moon.decDeg) / 104, 0, 0.98);
+      const mAng = (moon.raDeg - this.lastAstro.lstDeg) * RAD;
+      let mr = rNorm * maxStarR;
+      // Keep the disc inside the aperture (softly clamp near the rim).
+      const rMax = apR - discR * 1.15;
+      let rimFade = 1;
+      if (mr > rMax) {
+        rimFade = 1 - 0.35 * smootherstep(rMax, rMax + discR * 2.5, mr);
+        mr = rMax;
+      }
+      const mx = cx + mr * Math.sin(mAng);
+      const my = cy + mr * Math.cos(mAng);
+      // Local horizon-wash fading, same model as the stars.
+      const washM = horizonWashModel(this.lastAstro.altDeg, fx.sky);
+      const washFadeM = 1 - 0.94 * horizonWashAt(washM, cx, cy, apR, this.lastAstro.azDeg, mx, my);
 
       ctx.save();
-      ctx.globalAlpha = vis;
+      ctx.beginPath();
+      ctx.arc(cx, cy, apR - 1, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.globalAlpha = vis * washFadeM * rimFade;
+      const visMoon = ctx.globalAlpha;
       ctx.shadowBlur = 0;
       // Soft moonlit halo
       const halo = ctx.createRadialGradient(mx, my, discR * 0.8, mx, my, discR * 2.1);
@@ -1660,16 +1704,16 @@
       ctx.fill();
 
       ctx.translate(mx, my);
-      // Orient so celestial north points up, corrected by the parallactic angle toward the zenith.
-      // Bright-limb angle from zenith: chi - q. Screen: rotate so bright limb points along +x.
-      // Direction from the Moon toward the Sun on the sky, in horizon coordinates (zenith up,
-      // increasing azimuth to the right when facing the Moon). The bright limb faces the Sun.
-      const dAz = (moon.sunAzDeg - moon.azDeg) * RAD;
-      const am = moon.altDeg * RAD, asun = moon.sunAltDeg * RAD;
-      const bx = Math.cos(am) * Math.sin(asun) - Math.sin(am) * Math.cos(asun) * Math.cos(dAz);
-      const by = Math.sin(dAz) * Math.cos(asun);
-      const bearing = Math.atan2(by, bx); // from zenith toward the right
-      ctx.rotate(Math.atan2(-Math.cos(bearing), Math.sin(bearing)));
+      // Polar sky projection: celestial north points from the Moon toward the pole (centre);
+      // celestial east is the direction of increasing RA. chi is the bright-limb position angle
+      // measured from north toward east, so the bright limb faces the Sun.
+      {
+        const nx = -Math.sin(mAng), ny = -Math.cos(mAng);
+        const ex = Math.cos(mAng), ey = -Math.sin(mAng);
+        const lx = nx * Math.cos(moon.chi) + ex * Math.sin(moon.chi);
+        const ly = ny * Math.cos(moon.chi) + ey * Math.sin(moon.chi);
+        ctx.rotate(Math.atan2(ly, lx));
+      }
 
       const tex = moonPhoto || this.moonTex;
       // Lit portion: bright limb is the +x semicircle (after rotation). Per-pixel spherical lighting
@@ -1711,53 +1755,135 @@
       ctx.arc(cx, cy, R * apertureR, 0, Math.PI * 2);
       ctx.clip();
       ctx.shadowBlur = 0;
-        // Subtle sightline from Merak through Dubhe toward the pole and onward to the opposite rim
-        const merak = umaPts[1], dubhe = umaPts[0];
-        let vx = dubhe.x - merak.x, vy = dubhe.y - merak.y;
-        const vlen = Math.hypot(vx, vy) || 1;
-        vx /= vlen; vy /= vlen;
-        // Extend forward from Dubhe through the pole to the rim, and a short tail behind Merak
-        const rim = R * apertureR * 0.96;
-        const hitRim = (ox, oy, dx, dy) => {
-          const fx = ox - cx, fy = oy - cy;
-          const bq = fx * dx + fy * dy;
-          const cq = fx * fx + fy * fy - rim * rim;
-          const disc = Math.max(0, bq * bq - cq);
-          return -bq + Math.sqrt(disc);
-        };
-        const fwd = hitRim(dubhe.x, dubhe.y, vx, vy);
-        const back = hitRim(merak.x, merak.y, -vx, -vy);
-        ctx.strokeStyle = rgba(mix3([232, 198, 112], [176, 255, 210], lume * 0.8), 0.78 * umaVis);
-        ctx.lineWidth = 1.25;
-        ctx.beginPath();
-        ctx.moveTo(merak.x - vx * back, merak.y - vy * back);
-        ctx.lineTo(dubhe.x + vx * fwd, dubhe.y + vy * fwd);
-        ctx.stroke();
 
-        // Sharp antique-gold arrowhead on the Ursa Major side, pointing outward at the night hour
-        const tipX = merak.x - vx * back;
-        const tipY = merak.y - vy * back;
-        const ax = -vx, ay = -vy;
-        const px = -ay, py = ax;
-        const aLen = Math.max(9, R * 0.055);
-        const aWid = aLen * 0.46;
-        // Arrowhead shares the night dial's watch lume: gold by day/dusk, glowing mint at night.
-        ctx.save();
-        ctx.shadowBlur = lume * Math.max(5, R * 0.036);
-        ctx.shadowColor = rgba([168, 255, 202], 0.9 * lume);
-        ctx.fillStyle = rgba(mix3([242, 204, 112], [200, 255, 224], lume), 0.98 * umaVis);
+      // Raw Ursa Major sightline: Merak -> Dubhe -> Polaris, extended both ways to the inner edge
+      // of the night hour ring. The time-telling end is the Merak side.
+      const merak = umaPts[1], dubhe = umaPts[0];
+      let vx = dubhe.x - merak.x, vy = dubhe.y - merak.y;
+      const vlen = Math.hypot(vx, vy) || 1;
+      vx /= vlen; vy /= vlen;
+      const rim = R * 0.776; // inner edge of the night hour ring
+      const hitRim = (ox, oy, dx, dy) => {
+        const fx0 = ox - cx, fy0 = oy - cy;
+        const bq = fx0 * dx + fy0 * dy;
+        const cq = fx0 * fx0 + fy0 * fy0 - rim * rim;
+        const disc = Math.max(0, bq * bq - cq);
+        return -bq + Math.sqrt(disc);
+      };
+      const fwd = hitRim(dubhe.x, dubhe.y, vx, vy);
+      const back = hitRim(merak.x, merak.y, -vx, -vy);
+      const rawTipX = merak.x - vx * back;
+      const rawTipY = merak.y - vy * back;
+      // Screen angle convention of starPoint: x = cx + r sin(ang), y = cy + r cos(ang).
+      const thetaRaw = Math.atan2(rawTipX - cx, rawTipY - cy);
+
+      // Corrected time direction on the fixed ring.
+      const fixed0 = this.fixedNightRingAngle(t);
+      const H = this.localClockHours(t);
+      const thetaTime = fixed0 - H * SIDEREAL_DEG_PER_HOUR * RAD;
+      let delta = thetaTime - thetaRaw;
+      delta = Math.atan2(Math.sin(delta), Math.cos(delta)); // -pi..pi
+      const deltaDeg = delta * DEG;
+
+      const lumeCol = mix3([214, 176, 96], [176, 255, 210], lume);
+      const glowPx = lume * Math.max(4, R * 0.03);
+
+      // 1. Shaded seasonal-shift wedge between raw and corrected directions.
+      if (Math.abs(delta) > 0.002) {
+        const wg = ctx.createRadialGradient(cx, cy, R * 0.04, cx, cy, rim);
+        wg.addColorStop(0, rgba(lumeCol, 0.04 * umaVis));
+        wg.addColorStop(1, rgba(lumeCol, 0.20 * umaVis));
+        ctx.fillStyle = wg;
         ctx.beginPath();
-        ctx.moveTo(tipX, tipY);
-        ctx.lineTo(tipX - ax * aLen + px * aWid, tipY - ay * aLen + py * aWid);
-        ctx.lineTo(tipX - ax * aLen * 0.72, tipY - ay * aLen * 0.72);
-        ctx.lineTo(tipX - ax * aLen - px * aWid, tipY - ay * aLen - py * aWid);
+        ctx.moveTo(cx, cy);
+        const steps = Math.max(2, Math.ceil(Math.abs(delta) / (Math.PI / 48)));
+        for (let i = 0; i <= steps; i++) {
+          const a = thetaRaw + delta * (i / steps);
+          const p = starPoint(cx, cy, rim, a);
+          ctx.lineTo(p.x, p.y);
+        }
         ctx.closePath();
         ctx.fill();
-        ctx.shadowBlur = 0;
-        ctx.strokeStyle = rgba(mix3([90, 62, 18], [120, 220, 160], lume), 0.7 * umaVis * (1 - 0.6 * lume));
-        ctx.lineWidth = 0.7;
+      }
+
+      // 2. Raw sightline (delicate, no arrowhead).
+      ctx.strokeStyle = rgba(mix3([200, 176, 120], [150, 214, 184], lume * 0.8), 0.55 * umaVis);
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(rawTipX, rawTipY);
+      ctx.lineTo(dubhe.x + vx * fwd, dubhe.y + vy * fwd);
+      ctx.stroke();
+
+      // 3. Measurement arc between the two directions at mid-sky radius.
+      const arcR = R * apertureR * 0.50;
+      if (Math.abs(delta) > 0.002) {
+        ctx.strokeStyle = rgba(lumeCol, 0.75 * umaVis);
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        const steps = Math.max(2, Math.ceil(Math.abs(delta) / (Math.PI / 48)));
+        for (let i = 0; i <= steps; i++) {
+          const a = thetaRaw + delta * (i / steps);
+          const p = starPoint(cx, cy, arcR, a);
+          if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+        }
         ctx.stroke();
-        ctx.restore();
+        // degree ticks every 15 degrees along the arc when wide enough
+        if (Math.abs(deltaDeg) >= 30) {
+          const sgn = Math.sign(delta);
+          for (let d = 15; d < Math.abs(deltaDeg) - 1; d += 15) {
+            const a = thetaRaw + sgn * d * RAD;
+            const p0 = starPoint(cx, cy, arcR - R * 0.012, a);
+            const p1 = starPoint(cx, cy, arcR + R * 0.012, a);
+            ctx.beginPath();
+            ctx.moveTo(p0.x, p0.y);
+            ctx.lineTo(p1.x, p1.y);
+            ctx.stroke();
+          }
+        }
+      }
+      // Angle readout near the arc, at the bisector of the wedge (or just off the line when ~0).
+      {
+        const shown = Math.abs(deltaDeg) < 0.5 ? 0 : deltaDeg;
+        const label = (shown > 0 ? "+" : shown < 0 ? "\u2212" : "") + Math.abs(Math.round(shown)) + "\u00b0";
+        const midA = thetaRaw + delta / 2;
+        const lr = Math.abs(delta) > 0.35 ? arcR + R * 0.045 : arcR + R * 0.05;
+        const lp = starPoint(cx, cy, Math.abs(delta) > 2.6 ? arcR * 0.62 : lr, midA);
+        const fs = Math.max(9, Math.round(R * 0.040));
+        ctx.font = "700 " + fs + "px Inter, system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.shadowBlur = glowPx * 0.6;
+        ctx.shadowColor = rgba([168, 255, 202], 0.8 * lume);
+        ctx.fillStyle = rgba(mix3([236, 214, 160], [206, 255, 228], lume), 0.95 * umaVis);
+        ctx.fillText(label, lp.x, lp.y);
+        ctx.shadowBlur = 0;
+      }
+
+      // 4. Corrected time line from the pole (centre) to the fixed ring, with glowing arrowhead.
+      const tip = starPoint(cx, cy, rim, thetaTime);
+      const dirx = Math.sin(thetaTime), diry = Math.cos(thetaTime);
+      const aLen = Math.max(9, R * 0.055);
+      const aWid = aLen * 0.46;
+      const baseX = tip.x - dirx * aLen, baseY = tip.y - diry * aLen;
+      ctx.save();
+      ctx.shadowBlur = glowPx;
+      ctx.shadowColor = rgba([168, 255, 202], 0.9 * lume);
+      ctx.strokeStyle = rgba(mix3([232, 198, 112], [176, 255, 210], lume * 0.8), 0.9 * umaVis);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(baseX, baseY);
+      ctx.stroke();
+      const px = -diry, py = dirx;
+      ctx.fillStyle = rgba(mix3([242, 204, 112], [200, 255, 224], lume), 0.98 * umaVis);
+      ctx.beginPath();
+      ctx.moveTo(tip.x, tip.y);
+      ctx.lineTo(baseX + px * aWid, baseY + py * aWid);
+      ctx.lineTo(tip.x - dirx * aLen * 0.72, tip.y - diry * aLen * 0.72);
+      ctx.lineTo(baseX - px * aWid, baseY - py * aWid);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
 
       ctx.restore();
     },
