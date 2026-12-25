@@ -650,6 +650,35 @@
     [3, 4], [4, 5],  // belt: Mintaka - Alnilam - Alnitak
     [3, 7], [5, 6],  // legs: Mintaka - Rigel, Alnitak - Saiph
   ];
+
+  // Display exaggeration so the two hero figures read clearly on a phone.
+  // Ursa Major is scaled about the Merak-Dubhe midpoint so the pointer
+  // sightline, and therefore the seasonal angle, stays unchanged.
+  const UMA_DISPLAY_SCALE = 1.70;
+  const ORION_DISPLAY_SCALE = 1.70;
+  const MOON_DISPLAY_SCALE = 1.55;
+  function dilateAbout(pts, ox, oy, k) {
+    return pts.map((p) => ({
+      ...p,
+      x: ox + (p.x - ox) * k,
+      y: oy + (p.y - oy) * k,
+    }));
+  }
+  function enlargeOrion(pts, cx, cy, apR) {
+    const belt = pts[4] || pts[0];
+    let out = dilateAbout(pts, belt.x, belt.y, ORION_DISPLAY_SCALE);
+    const limit = apR - Math.max(3.2, apR * 0.018);
+    let maxR = 0;
+    for (const q of out) maxR = Math.max(maxR, Math.hypot(q.x - cx, q.y - cy));
+    if (maxR > limit && maxR > 0) {
+      const pull = (maxR - limit);
+      const br = Math.hypot(belt.x - cx, belt.y - cy) || 1;
+      const nx = (belt.x - cx) / br, ny = (belt.y - cy) / br;
+      out = out.map((q) => ({ ...q, x: q.x - nx * pull, y: q.y - ny * pull }));
+    }
+    return out;
+  }
+
   const DUBHE_RA_DEG = 11.062 * 15;
 
   // Star projection: ang = ra - lst, screen point (cx + r*sin(ang), cy + r*cos(ang)).
@@ -1640,7 +1669,7 @@
       // projection as the 12 constellations: ang = RA - LST, radius from declination.
       const apertureR = 0.77;
       const apR = R * apertureR;
-      const discR = Math.max(5.6, R * 0.036);
+      const discR = Math.max(5.6, R * 0.036) * MOON_DISPLAY_SCALE;
       const maxStarR = apR * 0.93;
       const rNorm = clamp((90 - moon.decDeg) / 104, 0, 0.98);
       const mAng = (moon.raDeg - this.lastAstro.lstDeg) * RAD;
@@ -1720,7 +1749,23 @@
         return { x: cx + rNorm * maxStarR * Math.sin(ang), y: cy + rNorm * maxStarR * Math.cos(ang) };
       };
       const uma = CONSTELLATIONS.find((c) => c.name === "Ursa Major");
-      const umaPts = uma.stars.map(projectStar);
+      const umaRaw = uma.stars.map(projectStar);
+      const polarisStar = CONSTELLATIONS.find((c) => c.name === "Ursa Minor").stars[0];
+      const polarisPt = projectStar(polarisStar);
+      const umaPts = dilateAbout(umaRaw, polarisPt.x, polarisPt.y, UMA_DISPLAY_SCALE);
+      // Put the two pointer stars back on the original Merak-Dubhe sightline so
+      // enlarging the figure does not change the seasonal angle.
+      {
+        const m0 = umaRaw[1], d0 = umaRaw[0];
+        let lx = d0.x - m0.x, ly = d0.y - m0.y;
+        const ll = Math.hypot(lx, ly) || 1;
+        lx /= ll; ly /= ll;
+        for (const idx of [0, 1]) {
+          const q = umaPts[idx];
+          const along = (q.x - m0.x) * lx + (q.y - m0.y) * ly;
+          umaPts[idx] = { ...q, x: m0.x + lx * along, y: m0.y + ly * along };
+        }
+      }
       ctx.save();
       ctx.beginPath();
       ctx.arc(cx, cy, R * apertureR, 0, Math.PI * 2);
@@ -1996,15 +2041,33 @@
 
         ctx.shadowBlur = 0;
         const uma = CONSTELLATIONS.find((c) => c.name === "Ursa Major");
-        const umaPts = uma.stars.map(projectStar);
+        const umaRaw = uma.stars.map(projectStar);
+      const polarisStar = CONSTELLATIONS.find((c) => c.name === "Ursa Minor").stars[0];
+      const polarisPt = projectStar(polarisStar);
+      const umaPts = dilateAbout(umaRaw, polarisPt.x, polarisPt.y, UMA_DISPLAY_SCALE);
+      // Put the two pointer stars back on the original Merak-Dubhe sightline so
+      // enlarging the figure does not change the seasonal angle.
+      {
+        const m0 = umaRaw[1], d0 = umaRaw[0];
+        let lx = d0.x - m0.x, ly = d0.y - m0.y;
+        const ll = Math.hypot(lx, ly) || 1;
+        lx /= ll; ly /= ll;
+        for (const idx of [0, 1]) {
+          const q = umaPts[idx];
+          const along = (q.x - m0.x) * lx + (q.y - m0.y) * ly;
+          umaPts[idx] = { ...q, x: m0.x + lx * along, y: m0.y + ly * along };
+        }
+      }
 
         // Faded crisp point dots for the other 11 constellations (no lines, no labels, no glare)
         for (const c of CONSTELLATIONS) {
           if (c.name === "Ursa Major") continue;
           const isOrion = c.name === "Orion";
-          for (const st of c.stars) {
-            const p = projectStar(st);
-            const dotR = isOrion ? clamp(2.3 - p.mag * 0.2, 1.2, 2.3) : clamp(1.65 - p.mag * 0.16, 0.85, 1.75);
+          const starPts = isOrion
+            ? enlargeOrion(c.stars.map(projectStar), cx, cy, R * apertureR)
+            : c.stars.map(projectStar);
+          for (const p of starPts) {
+            const dotR = isOrion ? clamp(3.15 - p.mag * 0.24, 1.7, 3.15) : clamp(1.65 - p.mag * 0.16, 0.85, 1.75);
             const op = starVis * (isOrion ? clamp(0.78 - p.mag * 0.05, 0.5, 0.78) : clamp(0.36 - p.mag * 0.035, 0.18, 0.36)) * washFade(p.x, p.y);
             if (op < 0.004) continue;
             ctx.fillStyle = (isOrion ? "rgba(226, 233, 244, " : "rgba(195, 204, 218, ") + op + ")";
@@ -2019,7 +2082,7 @@
         {
           const orion = CONSTELLATIONS.find((c) => c.name === "Orion");
           if (orion) {
-            const oPts = orion.stars.map(projectStar);
+            const oPts = enlargeOrion(orion.stars.map(projectStar), cx, cy, R * apertureR);
             ctx.shadowBlur = 0;
             ctx.lineWidth = 0.9;
             ctx.lineCap = "round";
@@ -2050,7 +2113,7 @@
 
         ctx.shadowBlur = 0;
         for (const p of umaPts) {
-          const dotR = clamp(3.15 - p.mag * 0.28, 1.8, 3.0);
+          const dotR = clamp(4.15 - p.mag * 0.32, 2.4, 3.9);
           ctx.fillStyle = "rgba(255, 250, 238, " + (umaVis * washFade(p.x, p.y)) + ")";
           ctx.beginPath();
           ctx.arc(p.x, p.y, dotR, 0, Math.PI * 2);
