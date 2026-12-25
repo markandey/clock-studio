@@ -640,6 +640,146 @@
     },
   ];
 
+
+  // Brightest 50 stars that fall inside the polar sky dome (Dec >= -11.92),
+  // J2000 RA in hours, Dec in degrees, visual magnitude V, and B-V colour index.
+  // Source: HYG database. The Sun is excluded. Ursa Major and Orion members are
+  // listed here for the ranking, but drawn only by their hero figures.
+  const BRIGHT_STARS = [
+    ["Arcturus", 14.2610, 19.182, -0.05, 1.239],
+    ["Vega", 18.6156, 38.784, 0.03, -0.001],
+    ["Capella", 5.2782, 45.998, 0.08, 0.795],
+    ["Rigel", 5.2423, -8.202, 0.18, -0.030],
+    ["Procyon", 7.6550, 5.225, 0.40, 0.432],
+    ["Betelgeuse", 5.9195, 7.407, 0.45, 1.500],
+    ["Altair", 19.8464, 8.868, 0.76, 0.221],
+    ["Aldebaran", 4.5987, 16.509, 0.87, 1.538],
+    ["Spica", 13.4199, -11.161, 0.98, -0.235],
+    ["Pollux", 7.7553, 28.026, 1.16, 0.991],
+    ["Deneb", 20.6905, 45.280, 1.25, 0.092],
+    ["Regulus", 10.1395, 11.967, 1.36, -0.087],
+    ["Castor", 7.5766, 31.888, 1.58, 0.034],
+    ["Bellatrix", 5.4189, 6.350, 1.64, -0.224],
+    ["Elnath", 5.4382, 28.607, 1.65, -0.130],
+    ["Alnilam", 5.6036, -1.202, 1.69, -0.184],
+    ["Alnitak", 5.6793, -1.943, 1.74, -0.199],
+    ["Alioth", 12.9005, 55.960, 1.76, -0.022],
+    ["Mirfak", 3.4054, 49.861, 1.79, 0.481],
+    ["Dubhe", 11.0622, 61.751, 1.81, 1.061],
+    ["Alkaid", 13.7924, 49.313, 1.85, -0.099],
+    ["Menkalinan", 5.9921, 44.947, 1.90, 0.077],
+    ["Alhena", 6.6285, 16.399, 1.93, 0.001],
+    ["Polaris", 2.5297, 89.264, 1.97, 0.636],
+    ["Alphard", 9.4598, -8.659, 1.99, 1.440],
+    ["Hamal", 2.1196, 23.462, 2.01, 1.151],
+    ["Algieba", 10.3329, 19.841, 2.01, 1.128],
+    ["Alpheratz", 0.1398, 29.090, 2.07, -0.038],
+    ["Mirach", 1.1622, 35.621, 2.07, 1.576],
+    ["Saiph", 5.7959, -9.670, 2.07, -0.168],
+    ["Kochab", 14.8451, 74.156, 2.07, 1.465],
+    ["Rasalhague", 17.5822, 12.560, 2.08, 0.155],
+    ["Algol", 3.1361, 40.956, 2.09, -0.003],
+    ["Almach", 2.0650, 42.330, 2.10, 1.370],
+    ["Denebola", 11.8177, 14.572, 2.14, 0.090],
+    ["Gamma Cas", 0.9451, 60.717, 2.15, -0.046],
+    ["Alphecca", 15.5781, 26.715, 2.22, 0.032],
+    ["Mizar", 13.3987, 54.925, 2.23, 0.057],
+    ["Sadr", 20.3705, 40.257, 2.23, 0.673],
+    ["Schedar", 0.6751, 56.537, 2.24, 1.170],
+    ["Eltanin", 17.9434, 51.489, 2.24, 1.521],
+    ["Mintaka", 5.5334, -0.299, 2.25, -0.175],
+    ["Caph", 0.1529, 59.150, 2.28, 0.380],
+    ["Merak", 11.0307, 56.382, 2.34, 0.033],
+    ["Izar", 14.7498, 27.074, 2.35, 0.966],
+    ["Enif", 21.7364, 9.875, 2.38, 1.520],
+    ["Phecda", 11.8972, 53.695, 2.41, 0.044],
+    ["Scheat", 23.0629, 28.083, 2.44, 1.655],
+    ["Alderamin", 21.3096, 62.586, 2.45, 0.257],
+    ["Gienah", 20.7702, 33.970, 2.48, 1.021],
+  ];
+  const HERO_STAR_NAMES = new Set([
+    "Dubhe", "Merak", "Phecda", "Megrez", "Alioth", "Mizar", "Alkaid",
+    "Betelgeuse", "Bellatrix", "Meissa", "Mintaka", "Alnilam", "Alnitak", "Saiph", "Rigel",
+  ]);
+  const HERO_BV = {
+    Dubhe: 1.061, Merak: 0.033, Phecda: 0.044, Megrez: 0.077, Alioth: -0.022, Mizar: 0.057, Alkaid: -0.099,
+    Betelgeuse: 1.500, Bellatrix: -0.224, Meissa: -0.160, Mintaka: -0.175, Alnilam: -0.184, Alnitak: -0.199, Saiph: -0.168, Rigel: -0.030,
+  };
+  // Exaggerated spectral colours, crisp fills, no halo.
+  function starColor(bv) {
+    if (bv < -0.15) return [78, 146, 255];
+    if (bv < 0.00) return [112, 184, 255];
+    if (bv < 0.30) return [156, 226, 255];
+    if (bv < 0.58) return [255, 240, 132];
+    if (bv < 0.90) return [255, 198, 48];
+    if (bv < 1.40) return [255, 138, 32];
+    return [255, 72, 36];
+  }
+
+  // Naked-eye planets, JPL approximate Keplerian elements (1800-2050), mean ecliptic J2000.
+  // Each row: a, e, I, L, peri, node, then century rates.
+  const PLANET_ELEMENTS = {
+    Mercury: [[0.38709927, 0.20563593, 7.00497902, 252.25032350, 77.45779628, 48.33076593],
+              [0.00000037, 0.00001906, -0.00594749, 149472.67411175, 0.16047689, -0.12534081]],
+    Venus:   [[0.72333566, 0.00677672, 3.39467605, 181.97909950, 131.60246718, 76.67984255],
+              [0.00000390, -0.00004107, -0.00078890, 58517.81538729, 0.00268329, -0.27769418]],
+    Earth:   [[1.00000261, 0.01671123, -0.00001531, 100.46457166, 102.93768193, 0.0],
+              [0.00000562, -0.00004392, -0.01294668, 35999.37244981, 0.32327364, 0.0]],
+    Mars:    [[1.52371034, 0.09339410, 1.84969142, -4.55343205, -23.94362959, 49.55953891],
+              [0.00001847, 0.00007882, -0.00813131, 19140.30268499, 0.44441088, -0.29257343]],
+    Jupiter: [[5.20288700, 0.04838624, 1.30439695, 34.39644051, 14.72847983, 100.47390909],
+              [-0.00011607, -0.00013253, -0.00183714, 3034.74612775, 0.21252668, 0.20469106]],
+    Saturn:  [[9.53667594, 0.05386179, 2.48599187, 49.95424423, 92.59887831, 113.66242448],
+              [-0.00125060, -0.00050991, 0.00193609, 1222.49362201, -0.41897216, -0.28867794]],
+  };
+  const PLANET_COLOR = {
+    Mercury: [206, 220, 232],
+    Venus: [255, 232, 156],
+    Mars: [220, 58, 32],
+    Jupiter: [240, 184, 78],
+    Saturn: [232, 190, 78],
+  };
+  function heliocentricXYZ(name, T) {
+    const base = PLANET_ELEMENTS[name][0], rate = PLANET_ELEMENTS[name][1];
+    const a = base[0] + rate[0] * T;
+    const e = base[1] + rate[1] * T;
+    const I = (base[2] + rate[2] * T) * RAD;
+    const L = base[3] + rate[3] * T;
+    const peri = base[4] + rate[4] * T;
+    const node = base[5] + rate[5] * T;
+    const w = (peri - node) * RAD;
+    const n = node * RAD;
+    let M = mod(L - peri + 180, 360) - 180;
+    const Mr = M * RAD;
+    let E = Mr;
+    for (let k = 0; k < 10; k++) E = E - (E - e * Math.sin(E) - Mr) / (1 - e * Math.cos(E));
+    const xp = a * (Math.cos(E) - e);
+    const yp = a * Math.sqrt(1 - e * e) * Math.sin(E);
+    const cw = Math.cos(w), sw = Math.sin(w), cn = Math.cos(n), sn = Math.sin(n), ci = Math.cos(I), si = Math.sin(I);
+    return {
+      x: (cw * cn - sw * sn * ci) * xp + (-sw * cn - cw * sn * ci) * yp,
+      y: (cw * sn + sw * cn * ci) * xp + (-sw * sn + cw * cn * ci) * yp,
+      z: (sw * si) * xp + (cw * si) * yp,
+    };
+  }
+  function computePlanets(date) {
+    const JD = date.getTime() / 86400000 + 2440587.5;
+    const T = (JD - 2451545.0) / 36525.0;
+    const earth = heliocentricXYZ("Earth", T);
+    const eps = 23.4392911 * RAD;
+    const out = [];
+    for (const name of ["Mercury", "Venus", "Mars", "Jupiter", "Saturn"]) {
+      const h = heliocentricXYZ(name, T);
+      const x = h.x - earth.x, y = h.y - earth.y, z = h.z - earth.z;
+      const ye = y * Math.cos(eps) - z * Math.sin(eps);
+      const ze = y * Math.sin(eps) + z * Math.cos(eps);
+      const raDeg = mod(Math.atan2(ye, x) * DEG, 360);
+      const decDeg = Math.atan2(ze, Math.hypot(x, ye)) * DEG;
+      out.push({ name, raDeg, decDeg, color: PLANET_COLOR[name] });
+    }
+    return out;
+  }
+
   const URSA_MAJOR_LINES = [[0, 1], [1, 2], [2, 3], [3, 0], [3, 4], [4, 5], [5, 6]];
   // Orion figure, indices into its star list:
   // 0 Betelgeuse, 1 Bellatrix, 2 Meissa, 3 Mintaka, 4 Alnilam, 5 Alnitak, 6 Saiph, 7 Rigel
@@ -2059,18 +2199,29 @@
         }
       }
 
-        // Faded crisp point dots for the other 11 constellations (no lines, no labels, no glare)
-        for (const c of CONSTELLATIONS) {
-          if (c.name === "Ursa Major") continue;
-          const isOrion = c.name === "Orion";
-          const starPts = isOrion
-            ? enlargeOrion(c.stars.map(projectStar), cx, cy, R * apertureR)
-            : c.stars.map(projectStar);
-          for (const p of starPts) {
-            const dotR = isOrion ? clamp(3.15 - p.mag * 0.24, 1.7, 3.15) : clamp(1.65 - p.mag * 0.16, 0.85, 1.75);
-            const op = starVis * (isOrion ? clamp(0.78 - p.mag * 0.05, 0.5, 0.78) : clamp(0.36 - p.mag * 0.035, 0.18, 0.36)) * washFade(p.x, p.y);
+        // Brightest sky stars, minus those already drawn in Ursa Major and Orion.
+        // Crisp coloured point dots, no glare.
+        for (const st of BRIGHT_STARS) {
+          if (HERO_STAR_NAMES.has(st[0])) continue;
+          const p = projectStar(st);
+          const dotR = clamp(2.95 - p.mag * 0.48, 1.35, 3.15);
+          const op = Math.max(starVis, umaVis * 0.85) * clamp(0.98 - Math.max(0, p.mag) * 0.06, 0.72, 0.98) * washFade(p.x, p.y);
+          if (op < 0.004) continue;
+          ctx.fillStyle = rgba(starColor(st[4]), op);
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, dotR, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Orion stars, enlarged, with exaggerated spectral colour.
+        {
+          const orion = CONSTELLATIONS.find((c) => c.name === "Orion");
+          const oPts = enlargeOrion(orion.stars.map(projectStar), cx, cy, R * apertureR);
+          for (const p of oPts) {
+            const dotR = clamp(3.35 - p.mag * 0.28, 1.9, 3.35);
+            const op = Math.max(starVis, umaVis * 0.9) * clamp(0.96 - p.mag * 0.04, 0.7, 0.96) * washFade(p.x, p.y);
             if (op < 0.004) continue;
-            ctx.fillStyle = (isOrion ? "rgba(226, 233, 244, " : "rgba(195, 204, 218, ") + op + ")";
+            ctx.fillStyle = rgba(starColor(HERO_BV[p.name] ?? 0), op);
             ctx.beginPath();
             ctx.arc(p.x, p.y, dotR, 0, Math.PI * 2);
             ctx.fill();
@@ -2114,10 +2265,29 @@
         ctx.shadowBlur = 0;
         for (const p of umaPts) {
           const dotR = clamp(4.15 - p.mag * 0.32, 2.4, 3.9);
-          ctx.fillStyle = "rgba(255, 250, 238, " + (umaVis * washFade(p.x, p.y)) + ")";
+          ctx.fillStyle = rgba(starColor(HERO_BV[p.name] ?? 0), umaVis * washFade(p.x, p.y));
           ctx.beginPath();
           ctx.arc(p.x, p.y, dotR, 0, Math.PI * 2);
           ctx.fill();
+        }
+
+        // Naked-eye planets inside the same polar sky projection. Crisp dots, no glare.
+        {
+          const planets = computePlanets(t.date);
+          const planetVis = Math.max(starVis, umaVis * 0.9);
+          for (const pl of planets) {
+            const rNorm = (90 - pl.decDeg) / 104;
+            if (rNorm < 0 || rNorm > 0.98) continue;
+            const ang = (pl.raDeg - lstDeg) * RAD;
+            const px = cx + rNorm * maxStarR * Math.sin(ang);
+            const py = cy + rNorm * maxStarR * Math.cos(ang);
+            const op = planetVis * 0.98 * washFade(px, py);
+            if (op < 0.004) continue;
+            ctx.fillStyle = rgba(pl.color, op);
+            ctx.beginPath();
+            ctx.arc(px, py, Math.max(3.2, R * 0.016), 0, Math.PI * 2);
+            ctx.fill();
+          }
         }
 
       }
@@ -2244,7 +2414,7 @@
   }
 
   window.SUNDIAL_ASTRO = {
-    computeAstronomy, CONSTELLATIONS, PRESETS,
+    computeAstronomy, computePlanets, CONSTELLATIONS, BRIGHT_STARS, PRESETS,
     // Solar altitude (deg) at an instant for the sundial's active location.
     getActiveTimeZone,
     partsForActiveZone,
