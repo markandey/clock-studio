@@ -1554,6 +1554,52 @@
         }
       }
 
+      // Fine engraved graduations on the daytime hour track.
+      // Subdivisions use the same hour-angle formula as the hour marks:
+      // theta = atan(sin(lat) * tan(H)), H = (solar hour - 12) * 15°.
+      {
+        const tickC = mix3([78, 58, 32], [108, 86, 54], dayDark);
+        const solarTheta = (hr) => {
+          const H = (hr - 12) * 15 * RAD;
+          let theta;
+          if (Math.abs(hr - 12) === 6) {
+            theta = hr < 12 ? -Math.PI / 2 : Math.PI / 2;
+          } else {
+            theta = Math.atan(sinPhi * Math.tan(H));
+            if (hr < 6) theta -= Math.PI;
+            if (hr > 18) theta += Math.PI;
+          }
+          return theta;
+        };
+        for (let m = 5 * 60; m <= 19 * 60; m += 5) {
+          if (m % 60 === 0) continue;
+          const hr = m / 60;
+          const theta = solarTheta(hr);
+          const dx = Math.sin(theta);
+          const dy = hemi * Math.cos(theta);
+          const half = m % 30 === 0;
+          const quarter = m % 15 === 0;
+          // Inner edge of the daytime hour track, just outside the night ring.
+          const inner0 = R * 0.866;
+          const inner1 = R * (half ? 0.888 : quarter ? 0.880 : 0.874);
+          ctx.strokeStyle = rgba(tickC, lerp(half ? 0.62 : quarter ? 0.46 : 0.32, half ? 0.28 : 0.16, dayDark));
+          ctx.lineWidth = half ? 0.9 : quarter ? 0.7 : 0.5;
+          ctx.beginPath();
+          ctx.moveTo(cx + dx * inner0, cy - dy * inner0);
+          ctx.lineTo(cx + dx * inner1, cy - dy * inner1);
+          ctx.stroke();
+          // Outer edge of the daytime hour track.
+          const outer1 = R * 0.956;
+          const outer0 = R * (half ? 0.940 : quarter ? 0.946 : 0.950);
+          ctx.strokeStyle = rgba(tickC, lerp(half ? 0.58 : quarter ? 0.42 : 0.28, half ? 0.26 : 0.14, dayDark));
+          ctx.lineWidth = half ? 0.8 : 0.5;
+          ctx.beginPath();
+          ctx.moveTo(cx + dx * outer0, cy - dy * outer0);
+          ctx.lineTo(cx + dx * outer1, cy - dy * outer1);
+          ctx.stroke();
+        }
+      }
+
       // Night sidereal hour dial — always visible on its own dark concentric ring,
       // inside the fixed daytime solar hour ring, rotating with the date's sidereal offset.
       {
@@ -1607,6 +1653,25 @@
           const label = h % 12 === 0 ? 12 : h % 12;
           ctx.fillText(String(label), pNum.x, pNum.y);
           if (lume > 0.35) ctx.fillText(String(label), pNum.x, pNum.y); // second pass deepens the lume core
+        }
+        // Ultra-fine half-hour and quarter-hour lume ticks on the fixed night ring.
+        for (let q = 0; q < 24 * 4; q++) {
+          if (q % 4 === 0) continue;
+          const h = q / 4;
+          const angH = angMid - h * SIDEREAL_DEG_PER_HOUR * RAD;
+          const half = q % 2 === 0;
+          const r0 = R * (half ? 0.846 : 0.850);
+          const r1 = R * 0.858;
+          const p0 = starPoint(cx, cy, r0, angH);
+          const p1 = starPoint(cx, cy, r1, angH);
+          ctx.shadowBlur = glowPx * (half ? 0.55 : 0.3);
+          ctx.shadowColor = rgba([168, 255, 202], 0.9 * lume);
+          ctx.strokeStyle = rgba(tickMinor, lerp(half ? 0.10 : 0.06, half ? 0.72 : 0.42, lume));
+          ctx.lineWidth = half ? 0.7 : 0.45;
+          ctx.beginPath();
+          ctx.moveTo(p0.x, p0.y);
+          ctx.lineTo(p1.x, p1.y);
+          ctx.stroke();
         }
         ctx.restore();
       }
